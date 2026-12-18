@@ -20,4 +20,4 @@ debug.keystore
 *-debug.log
 backend/.env
 backend/storage/
-
+node_modules/

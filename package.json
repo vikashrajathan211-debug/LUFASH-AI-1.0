@@ -1,0 +1,22 @@
+{
+  "name": "lufash-ai",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Lufash AI native Android (Kotlin & Jetpack Compose) application with modular Node.js backend and Firebase integrations",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "dev": "node backend/src/server.mjs",
+    "start": "node backend/src/server.mjs",
+    "build": "./gradlew :app:assembleDebug --no-daemon",
+    "build:release": "./gradlew :app:assembleRelease --no-daemon",
+    "test": "node --test backend/tests/*.test.mjs",
+    "test:backend": "node --test backend/tests/*.test.mjs",
+    "test:rules": "node --test firestore.test.js",
+    "test:android": "./gradlew :app:testDebugUnitTest --no-daemon"
+  },
+  "devDependencies": {
+    "@firebase/rules-unit-testing": "^5.0.1"
+  }
+}
