@@ -96,6 +96,7 @@ import com.example.ui.theme.StudioPanelElevated
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
+import com.example.ui.permissions.rememberRenderNotificationGate
 import com.example.ui.viewmodel.GenerationUiState
 import com.example.ui.viewmodel.StudioViewModel
 import com.example.ui.viewmodel.StudioWorkspaceState
@@ -113,6 +114,10 @@ fun WorkspaceScreen(
 ) {
     val context = LocalContext.current
     var replacingRefId by remember { mutableStateOf<String?>(null) }
+
+    val requestNotificationAndGenerate = rememberRenderNotificationGate {
+        viewModel.generateVideo(context, onNavigateToPreview)
+    }
 
     // Zero-permission Android Photo Pickers
     val firstFramePicker = rememberLauncherForActivityResult(
@@ -355,7 +360,13 @@ fun WorkspaceScreen(
 
             // 6. Generate Video Button
             Button(
-                onClick = { viewModel.generateVideo(context, onNavigateToPreview) },
+                onClick = {
+                    if (viewModel.isGuest) {
+                        viewModel.generateVideo(context, onNavigateToPreview)
+                    } else {
+                        requestNotificationAndGenerate()
+                    }
+                },
                 enabled = generationState !is GenerationUiState.Generating,
                 modifier = Modifier
                     .fillMaxWidth()

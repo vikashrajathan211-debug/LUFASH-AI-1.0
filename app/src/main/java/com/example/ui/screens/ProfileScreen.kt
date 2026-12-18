@@ -1,5 +1,9 @@
 package com.example.ui.screens
 
+import android.Manifest
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -27,7 +31,9 @@ import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Hub
+import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.PhoneAndroid
+import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material3.Button
@@ -39,18 +45,29 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import coil.compose.AsyncImage
 import com.example.data.ai.EngineInfo
 import com.example.data.model.JobStatus
 import com.example.data.model.SessionMode
 import com.example.data.model.VideoGenerationJob
+import com.example.ui.permissions.AppPermissionHelper
+import com.example.ui.permissions.PermissionAccessState
+import com.example.ui.permissions.PermissionRationaleDialog
+import com.example.ui.permissions.PermissionSettingsDialog
 import com.example.ui.theme.AmberRim
 import com.example.ui.theme.StatusError
 import com.example.ui.theme.StatusSuccess
@@ -77,6 +94,71 @@ fun ProfileSettingsScreen(
     onSignInClick: () -> Unit,
     onSignOutClick: () -> Unit
 ) {
+    val context = LocalContext.current
+    var notifState by remember {
+        mutableStateOf(
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                AppPermissionHelper.checkPermissionState(context, Manifest.permission.POST_NOTIFICATIONS)
+            } else {
+                PermissionAccessState.GRANTED
+            }
+        )
+    }
+    var showNotifRationale by remember { mutableStateOf(false) }
+    var showNotifSettings by remember { mutableStateOf(false) }
+
+    val refreshNotifState = {
+        notifState = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            AppPermissionHelper.checkPermissionState(context, Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            PermissionAccessState.GRANTED
+        }
+    }
+
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        refreshNotifState()
+    }
+
+    val notifLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) {
+        AppPermissionHelper.markNotificationPromptHandled(context)
+        refreshNotifState()
+    }
+
+    if (showNotifRationale) {
+        PermissionRationaleDialog(
+            icon = Icons.Filled.NotificationsActive,
+            title = "Allow Render Notifications?",
+            message = "Lufash AI notifies you when a video render finishes or fails while you are in another screen.",
+            confirmLabel = "Allow",
+            dismissLabel = "Not Now",
+            onConfirm = {
+                showNotifRationale = false
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    AppPermissionHelper.markPermissionRequested(
+                        context,
+                        Manifest.permission.POST_NOTIFICATIONS
+                    )
+                    notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }
+            },
+            onDismiss = { showNotifRationale = false }
+        )
+    }
+
+    if (showNotifSettings) {
+        PermissionSettingsDialog(
+            title = "Enable Notifications in Settings",
+            message = "Notification permission was permanently denied. Open Android App Settings → Notifications to allow Lufash AI render alerts.",
+            onOpenSettings = {
+                showNotifSettings = false
+                AppPermissionHelper.openAppPermissionSettings(context)
+            },
+            onDismiss = { showNotifSettings = false }
+        )
+    }
+
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
@@ -411,6 +493,106 @@ fun ProfileSettingsScreen(
                             )
                         }
                     }
+                }
+            }
+        }
+
+        // App Permissions & Privacy Card
+        item {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(20.dp),
+                color = StudioCharcoal,
+                border = BorderStroke(1.dp, StudioBorder)
+            ) {
+                Column(
+                    modifier = Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Shield,
+                            contentDescription = null,
+                            tint = VioletBright,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Text(
+                            text = "App Permissions & Alerts",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = TextPrimary
+                        )
+                    }
+
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
+                        color = StudioPanelElevated
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Render Notifications",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = TextPrimary
+                                )
+                                val statusText = when (notifState) {
+                                    PermissionAccessState.GRANTED -> "Allowed · Alerts enabled for finished renders"
+                                    PermissionAccessState.PERMANENTLY_DENIED -> "Blocked in Android Settings"
+                                    else -> "Not enabled · Optional render completion alerts"
+                                }
+                                Text(
+                                    text = statusText,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = TextSecondary
+                                )
+                            }
+                            if (notifState != PermissionAccessState.GRANTED) {
+                                OutlinedButton(
+                                    onClick = {
+                                        if (notifState == PermissionAccessState.PERMANENTLY_DENIED) {
+                                            showNotifSettings = true
+                                        } else {
+                                            showNotifRationale = true
+                                        }
+                                    },
+                                    shape = RoundedCornerShape(10.dp),
+                                    border = BorderStroke(1.dp, VioletPrimary.copy(alpha = 0.55f)),
+                                    modifier = Modifier
+                                        .height(48.dp)
+                                        .testTag("profile_notification_permission_button")
+                                ) {
+                                    Text(
+                                        text = if (notifState == PermissionAccessState.PERMANENTLY_DENIED) {
+                                            "Settings"
+                                        } else {
+                                            "Allow"
+                                        },
+                                        color = VioletBright
+                                    )
+                                }
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Filled.CheckCircle,
+                                    contentDescription = "Notifications enabled",
+                                    tint = StatusSuccess,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    Text(
+                        text = "Image uploads use the zero-permission Android Photo Picker; Lufash AI does not request camera, microphone, contacts, SMS, or location access.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary
+                    )
                 }
             }
         }

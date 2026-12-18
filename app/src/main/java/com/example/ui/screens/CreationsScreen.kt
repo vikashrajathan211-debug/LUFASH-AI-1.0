@@ -59,6 +59,7 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.model.GenerationMode
 import com.example.data.model.VideoCreation
+import com.example.ui.permissions.rememberProtectedVideoDownload
 import com.example.ui.theme.AmberRim
 import com.example.ui.theme.StatusError
 import com.example.ui.theme.StudioBlack
@@ -85,6 +86,9 @@ fun CreationsScreen(
 ) {
     val context = LocalContext.current
     var pendingDelete by remember { mutableStateOf<VideoCreation?>(null) }
+    val triggerProtectedDownload = rememberProtectedVideoDownload { item ->
+        viewModel.downloadCreation(context, item)
+    }
 
     pendingDelete?.let { creation ->
         AlertDialog(
@@ -319,7 +323,7 @@ fun CreationsScreen(
                         CreationLibraryCard(
                             creation = creation,
                             onPreview = { onOpenPreview(creation) },
-                            onDownload = { viewModel.downloadCreation(context, creation) },
+                            onDownload = { triggerProtectedDownload(creation) },
                             onDelete = { pendingDelete = creation }
                         )
                     }

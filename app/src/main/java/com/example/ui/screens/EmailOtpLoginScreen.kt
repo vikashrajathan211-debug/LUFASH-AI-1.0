@@ -62,6 +62,8 @@ import com.example.ui.theme.GoldBright
 import com.example.ui.theme.GoldPrimary
 import com.example.ui.theme.StatusError
 import com.example.ui.theme.StatusErrorContainer
+import com.example.ui.theme.StatusSuccess
+import com.example.ui.theme.StatusSuccessContainer
 import com.example.ui.theme.StudioBlack
 import com.example.ui.theme.StudioBorder
 import com.example.ui.theme.StudioCharcoal
@@ -87,13 +89,15 @@ fun EmailOtpLoginScreen(
     var resendCountdown by remember { mutableIntStateOf(0) }
     var isLoading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    var statusMessage by remember { mutableStateOf<String?>(null) }
 
     BackHandler {
         if (isOtpStep && !isLoading) {
             isOtpStep = false
             otpCode = ""
             errorMessage = null
-        } else {
+            statusMessage = null
+        } else if (!isLoading) {
             onBack()
         }
     }
@@ -125,10 +129,12 @@ fun EmailOtpLoginScreen(
                         isOtpStep = false
                         otpCode = ""
                         errorMessage = null
-                    } else {
+                        statusMessage = null
+                    } else if (!isLoading) {
                         onBack()
                     }
                 },
+                enabled = !isLoading,
                 modifier = Modifier.testTag("email_auth_back_button")
             ) {
                 Icon(
@@ -187,6 +193,22 @@ fun EmailOtpLoginScreen(
                     textAlign = TextAlign.Center
                 )
 
+                if (!statusMessage.isNullOrBlank()) {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                        color = StatusSuccessContainer,
+                        border = BorderStroke(1.dp, StatusSuccess.copy(alpha = 0.45f))
+                    ) {
+                        Text(
+                            text = statusMessage.orEmpty(),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextPrimary,
+                            modifier = Modifier.padding(12.dp)
+                        )
+                    }
+                }
+
                 if (!errorMessage.isNullOrBlank()) {
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
@@ -232,13 +254,16 @@ fun EmailOtpLoginScreen(
                     Button(
                         onClick = {
                             errorMessage = null
+                            statusMessage = null
                             isLoading = true
                             scope.launch {
                                 when (val result = EmailOtpAuthClient.sendOtp(emailInput)) {
                                     is EmailOtpSendResult.Sent -> {
                                         isLoading = false
+                                        otpCode = ""
                                         maskedTarget = result.maskedEmail
                                         resendCountdown = result.resendAfterSeconds
+                                        statusMessage = "6-digit verification code sent to ${result.maskedEmail}."
                                         isOtpStep = true
                                     }
 
@@ -307,6 +332,7 @@ fun EmailOtpLoginScreen(
                     Button(
                         onClick = {
                             errorMessage = null
+                            statusMessage = null
                             isLoading = true
                             scope.launch {
                                 when (val result = EmailOtpAuthClient.verifyOtpAndSignIn(emailInput, otpCode)) {
@@ -359,6 +385,7 @@ fun EmailOtpLoginScreen(
                                 isOtpStep = false
                                 otpCode = ""
                                 errorMessage = null
+                                statusMessage = null
                             },
                             enabled = !isLoading,
                             modifier = Modifier.height(48.dp)
@@ -369,13 +396,16 @@ fun EmailOtpLoginScreen(
                         OutlinedButton(
                             onClick = {
                                 errorMessage = null
+                                statusMessage = null
                                 isLoading = true
                                 scope.launch {
                                     when (val result = EmailOtpAuthClient.sendOtp(emailInput)) {
                                         is EmailOtpSendResult.Sent -> {
                                             isLoading = false
+                                            otpCode = ""
                                             maskedTarget = result.maskedEmail
                                             resendCountdown = result.resendAfterSeconds
+                                            statusMessage = "A new 6-digit code was sent to ${result.maskedEmail}."
                                         }
 
                                         is EmailOtpSendResult.Failure -> {

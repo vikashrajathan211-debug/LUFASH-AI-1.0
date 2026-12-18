@@ -46,6 +46,47 @@ jobs:
           distribution: temurin
           java-version: '21'
 
+      - name: Detect Android Application Module & Verify Firebase Config
+        id: detect
+        shell: bash
+        run: |
+          if [ ! -f gradlew ] || [ ! -f gradle/wrapper/gradle-wrapper.properties ]; then
+            echo "ERROR: Gradle wrapper files (gradlew / gradle/wrapper/gradle-wrapper.properties) are missing."
+            exit 1
+          fi
+
+          APP_GRADLE_FILE="$(find . -maxdepth 3 \( -name 'build.gradle.kts' -o -name 'build.gradle' \) \
+            -not -path './build.gradle*' \
+            -exec grep -lE 'com\.android\.application|android\.application' {} + | head -n 1 || true)"
+
+          if [ -z "$APP_GRADLE_FILE" ]; then
+            echo "ERROR: Could not locate Android application module build.gradle(.kts)."
+            exit 1
+          fi
+
+          APP_MODULE_DIR="$(dirname "${APP_GRADLE_FILE#./}")"
+          APP_MODULE_GRADLE="${APP_MODULE_DIR//\//:}"
+
+          GOOGLE_SERVICES_PATH="${APP_MODULE_DIR}/google-services.json"
+          if [ ! -f "$GOOGLE_SERVICES_PATH" ]; then
+            echo "ERROR: Firebase config is missing at ${GOOGLE_SERVICES_PATH}. Upload your real google-services.json to ${GOOGLE_SERVICES_PATH}."
+            exit 1
+          fi
+
+          APP_ID="$(sed -nE 's/^[[:space:]]*applicationId[[:space:]]*(=[[:space:]]*)?"([^"]+)".*/\2/p' "$APP_GRADLE_FILE" | head -n 1 | tr -d '\r')"
+          if [ -z "$APP_ID" ]; then
+            echo "ERROR: Could not extract applicationId from ${APP_GRADLE_FILE}."
+            exit 1
+          fi
+          if ! grep -q "\"package_name\"[[:space:]]*:[[:space:]]*\"${APP_ID}\"" "$GOOGLE_SERVICES_PATH"; then
+            echo "ERROR: ${GOOGLE_SERVICES_PATH} does not contain package_name '${APP_ID}'."
+            exit 1
+          fi
+
+          echo "Detected Android module: :${APP_MODULE_GRADLE} (${APP_MODULE_DIR}), applicationId=${APP_ID}"
+          echo "app_module_dir=${APP_MODULE_DIR}" >> "$GITHUB_OUTPUT"
+          echo "app_module_gradle=${APP_MODULE_GRADLE}" >> "$GITHUB_OUTPUT"
+
       - name: Set up Android SDK & Command-Line Tools
         shell: bash
         run: |
@@ -88,20 +129,10 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Verify Android Project & Firebase Config
-        run: |
-          if [ ! -f gradlew ] || [ ! -f app/build.gradle.kts ]; then
-            echo "ERROR: Root Gradle Android project files (gradlew / app/build.gradle.kts) were not found."
-            exit 1
-          fi
-          if [ ! -f app/google-services.json ]; then
-            echo "ERROR: app/google-services.json is missing. Upload your real Firebase config to app/google-services.json."
-            exit 1
-          fi
-
       - name: Prepare Gradle Wrapper & Debug Keystore
         run: |
           chmod +x gradlew
+          ./gradlew --version --no-daemon
           if [ ! -f debug.keystore ]; then
             if [ -f debug.keystore.base64 ]; then
               base64 -d debug.keystore.base64 > debug.keystore
@@ -113,18 +144,31 @@ jobs:
             fi
           fi
 
+      - name: Run Android Unit Tests
+        run: ./gradlew ":${{ steps.detect.outputs.app_module_gradle }}:testDebugUnitTest" --tests "com.example.PhoneAuthHelperTest" --tests "com.example.AppPermissionHelperTest" --tests "com.example.ExampleUnitTest" --no-daemon
+
       - name: Build Debug APK
         env:
           VIDEO_BACKEND_URL: ${{ vars.VIDEO_BACKEND_URL }}
-        run: ./gradlew :app:assembleDebug --no-daemon --stacktrace
+        run: ./gradlew ":${{ steps.detect.outputs.app_module_gradle }}:assembleDebug" --no-daemon --stacktrace
 
       - name: Verify APK Output
-        run: ls -lh app/build/outputs/apk/debug/*.apk
+        id: apk
+        shell: bash
+        run: |
+          APK_DIR="${{ steps.detect.outputs.app_module_dir }}/build/outputs/apk/debug"
+          APK_FILE="$(find "$APK_DIR" -maxdepth 2 -name '*.apk' -type f | head -n 1 || true)"
+          if [ -z "$APK_FILE" ] || [ ! -s "$APK_FILE" ]; then
+            echo "ERROR: Debug APK not found or is empty in ${APK_DIR}."
+            exit 1
+          fi
+          ls -lh "$APK_FILE"
+          echo "apk_path=${APK_FILE}" >> "$GITHUB_OUTPUT"
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: Lufash-AI-Android-APK
-          path: app/build/outputs/apk/debug/*.apk
+          path: ${{ steps.apk.outputs.apk_path }}
           if-no-files-found: error
           retention-days: 30

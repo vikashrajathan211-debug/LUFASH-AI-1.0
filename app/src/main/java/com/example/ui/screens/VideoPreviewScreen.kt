@@ -61,6 +61,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import com.example.data.model.VideoAspectRatio
 import com.example.data.model.VideoCreation
+import com.example.ui.permissions.rememberProtectedVideoDownload
 import com.example.ui.theme.StudioBlack
 import com.example.ui.theme.StudioBorder
 import com.example.ui.theme.StudioCharcoal
@@ -102,6 +103,9 @@ fun VideoPreviewScreen(
     val mediaUriString = remember(creation) { viewModel.resolveVideoUri(context, creation) }
     var isPlaying by remember { mutableStateOf(false) }
     var isFullscreen by remember { mutableStateOf(false) }
+    val triggerProtectedDownload = rememberProtectedVideoDownload { item ->
+        viewModel.downloadCreation(context, item)
+    }
 
     val exoPlayer = remember(mediaUriString) {
         ExoPlayer.Builder(context).build().apply {
@@ -327,7 +331,7 @@ fun VideoPreviewScreen(
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             OutlinedButton(
-                onClick = { viewModel.downloadCreation(context, creation) },
+                onClick = { triggerProtectedDownload(creation) },
                 modifier = Modifier
                     .weight(1f)
                     .height(50.dp)

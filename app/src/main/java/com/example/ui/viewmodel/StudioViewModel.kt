@@ -26,6 +26,7 @@ import com.example.data.model.VideoGenerationJob
 import com.example.data.model.VideoGenerationRequest
 import com.example.data.model.VideoQuality
 import com.example.data.model.VideoResolution
+import com.example.data.notifications.RenderNotificationHelper
 import com.example.data.repository.CreationsRepository
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
@@ -589,6 +590,11 @@ class StudioViewModel(
                     )
                     _activePreviewCreation.value = creation
                     _generationState.value = GenerationUiState.Success(creation, result.localVideoFile)
+                    RenderNotificationHelper.notifyRenderCompleted(
+                        context = context.applicationContext,
+                        title = derivedTitle,
+                        jobId = jobId
+                    )
                     onNavigateToPreview()
                 }
 
@@ -615,6 +621,11 @@ class StudioViewModel(
                         errorMessage = result.message
                     )
                     _generationState.value = GenerationUiState.Error(result.message)
+                    RenderNotificationHelper.notifyRenderFailed(
+                        context = context.applicationContext,
+                        reason = result.message,
+                        jobId = jobId
+                    )
                 }
             }
         }
