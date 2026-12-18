@@ -1,0 +1,143 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidMode(mode) {
+      return mode in [
+        'TEXT_TO_VIDEO',
+        'IMAGE_TO_VIDEO',
+        'REFERENCE_TO_VIDEO',
+        'FIRST_LAST_FRAME',
+        'CHARACTER_REFERENCE'
+      ];
+    }
+
+    function isValidCreation(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+             data.prompt is string && data.prompt.size() >= 1 && data.prompt.size() <= 2000 &&
+             data.negativePrompt is string && data.negativePrompt.size() <= 600 &&
+             isValidMode(data.mode) &&
+             data.durationSeconds is int && data.durationSeconds in [5, 6, 8, 10] &&
+             data.aspectRatio is string && data.aspectRatio in ['16:9', '9:16', '1:1'] &&
+             data.resolution is string && data.resolution in ['720p', '1080p'] &&
+             data.quality is string && data.quality in ['STANDARD', 'CINEMATIC', 'ULTRA'] &&
+             data.engineName is string && data.engineName.size() >= 1 && data.engineName.size() <= 60 &&
+             data.videoUrl is string && data.videoUrl.size() <= 1500 &&
+             data.localFileName is string && data.localFileName.size() <= 200 &&
+             data.thumbnailUrl is string && data.thumbnailUrl.size() <= 1500 &&
+             data.cameraMovement is string && data.cameraMovement.size() <= 120 &&
+             data.lightingStyle is string && data.lightingStyle.size() <= 120 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidJob(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             isValidMode(data.mode) &&
+             data.prompt is string && data.prompt.size() >= 1 && data.prompt.size() <= 2000 &&
+             data.durationSeconds is int && data.durationSeconds in [5, 6, 8, 10] &&
+             data.aspectRatio is string && data.aspectRatio in ['16:9', '9:16', '1:1'] &&
+             data.resolution is string && data.resolution in ['720p', '1080p'] &&
+             data.quality is string && data.quality in ['STANDARD', 'CINEMATIC', 'ULTRA'] &&
+             data.engineName is string && data.engineName.size() >= 1 && data.engineName.size() <= 60 &&
+             data.status is string && data.status in ['WAITING', 'QUEUED', 'PROCESSING', 'COMPLETED', 'FAILED'] &&
+             data.progress is int && data.progress >= 0 && data.progress <= 100 &&
+             data.operationName is string && data.operationName.size() <= 300 &&
+             data.videoUrl is string && data.videoUrl.size() <= 1500 &&
+             data.errorMessage is string && data.errorMessage.size() <= 1000 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    match /users/{userId}/creations/{creationId} {
+      allow get: if isOwner(userId) && isValidId(creationId);
+      allow list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(creationId) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll([
+                         'userId', 'title', 'prompt', 'negativePrompt', 'mode',
+                         'durationSeconds', 'aspectRatio', 'resolution', 'quality',
+                         'engineName', 'videoUrl', 'localFileName', 'thumbnailUrl',
+                         'cameraMovement', 'lightingStyle', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'title', 'prompt', 'negativePrompt', 'mode',
+                         'durationSeconds', 'aspectRatio', 'resolution', 'quality',
+                         'engineName', 'videoUrl', 'localFileName', 'thumbnailUrl',
+                         'cameraMovement', 'lightingStyle', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidCreation(incoming());
+
+      allow update: if isOwner(userId) &&
+                       isValidId(creationId) &&
+                       isValidCreation(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'title', 'localFileName', 'videoUrl', 'thumbnailUrl', 'updatedAt'
+                       ]);
+
+      allow delete: if isOwner(userId) && isValidId(creationId);
+    }
+
+    match /users/{userId}/jobs/{jobId} {
+      allow get: if isOwner(userId) && isValidId(jobId);
+      allow list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(jobId) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().status in ['WAITING', 'QUEUED', 'PROCESSING'] &&
+                       incoming().keys().hasAll([
+                         'userId', 'mode', 'prompt', 'durationSeconds', 'aspectRatio',
+                         'resolution', 'quality', 'engineName', 'status', 'progress',
+                         'operationName', 'videoUrl', 'errorMessage', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'mode', 'prompt', 'durationSeconds', 'aspectRatio',
+                         'resolution', 'quality', 'engineName', 'status', 'progress',
+                         'operationName', 'videoUrl', 'errorMessage', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidJob(incoming());
+
+      allow update: if isOwner(userId) &&
+                       isValidId(jobId) &&
+                       isValidJob(incoming()) &&
+                       !(existing().status in ['COMPLETED', 'FAILED']) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'status', 'progress', 'operationName', 'videoUrl', 'errorMessage', 'updatedAt'
+                       ]);
+
+      allow delete: if isOwner(userId) && isValidId(jobId);
+    }
+  }
+}

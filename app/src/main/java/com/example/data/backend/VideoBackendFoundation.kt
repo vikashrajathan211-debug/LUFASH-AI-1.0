@@ -1,0 +1,439 @@
+package com.example.data.backend
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.provider.OpenableColumns
+import android.util.Base64
+import com.example.BuildConfig
+import com.example.data.ai.EngineGenerationResult
+import com.example.data.model.GenerationMode
+import com.example.data.model.JobStatus
+import com.example.data.model.VideoGenerationJob
+import com.example.data.model.VideoGenerationRequest
+import com.example.data.repository.CreationsRepository
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.util.concurrent.TimeUnit
+
+data class ValidatedUploadPayload(
+    val category: String,
+    val mimeType: String,
+    val base64Data: String,
+    val originalName: String
+)
+
+data class StructuredBackendRequest(
+    val modelId: String,
+    val mode: String,
+    val originalPrompt: String,
+    val enhancedPrompt: String?,
+    val durationSeconds: Int,
+    val aspectRatio: String,
+    val resolution: String,
+    val firstFrameUploadId: String?,
+    val lastFrameUploadId: String?,
+    val referenceUploads: List<Pair<String, String>>
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("model", modelId)
+        put("mode", mode)
+        put("originalPrompt", originalPrompt)
+        if (!enhancedPrompt.isNullOrBlank()) {
+            put("enhancedPrompt", enhancedPrompt)
+        }
+        put("durationSeconds", durationSeconds)
+        put("aspectRatio", aspectRatio)
+        put("resolution", resolution)
+        if (!firstFrameUploadId.isNullOrBlank()) {
+            put("firstFrameUploadId", firstFrameUploadId)
+        }
+        if (!lastFrameUploadId.isNullOrBlank()) {
+            put("lastFrameUploadId", lastFrameUploadId)
+        }
+        if (referenceUploads.isNotEmpty()) {
+            val refs = JSONArray()
+            referenceUploads.forEach { (uploadId, role) ->
+                refs.put(JSONObject().apply {
+                    put("uploadId", uploadId)
+                    put("role", role)
+                })
+            }
+            put("referenceImages", refs)
+        }
+    }
+}
+
+data class BackendJobSnapshot(
+    val jobId: String,
+    val status: JobStatus,
+    val videoPath: String?,
+    val errorCode: String?,
+    val errorMessage: String?
+)
+
+class FileUploadManager(
+    private val api: VideoGenerationApi
+) {
+    suspend fun validateAndUploadImage(
+        context: Context,
+        baseUrl: String,
+        idToken: String,
+        uriString: String,
+        category: String
+    ): String {
+        val prepared = prepareValidatedUpload(context, uriString, category)
+        return api.uploadImage(baseUrl, idToken, prepared)
+    }
+
+    suspend fun prepareValidatedUpload(
+        context: Context,
+        uriString: String,
+        category: String
+    ): ValidatedUploadPayload = withContext(Dispatchers.IO) {
+        val uri = Uri.parse(uriString)
+        val rawMime = context.contentResolver.getType(uri)?.lowercase() ?: "image/jpeg"
+        if (rawMime !in ALLOWED_MIME_TYPES) {
+            throw IllegalArgumentException("Unsupported image format ($rawMime). Use JPEG, PNG, or WEBP.")
+        }
+
+        val declaredSize = queryFileSizeBytes(context, uri)
+        if (declaredSize > MAX_SOURCE_BYTES) {
+            throw IllegalArgumentException("Image file is too large (max 25 MB source).")
+        }
+
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        context.contentResolver.openInputStream(uri)?.use { stream ->
+            BitmapFactory.decodeStream(stream, null, bounds)
+        }
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+            throw IllegalArgumentException("Selected image could not be decoded.")
+        }
+
+        var sampleSize = 1
+        while (bounds.outWidth / sampleSize > MAX_DIMENSION || bounds.outHeight / sampleSize > MAX_DIMENSION) {
+            sampleSize *= 2
+        }
+
+        val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+        val bitmap = context.contentResolver.openInputStream(uri)?.use { stream ->
+            BitmapFactory.decodeStream(stream, null, decodeOpts)
+        } ?: throw IllegalArgumentException("Unable to read image bytes.")
+
+        val scaled = scaleIfNeeded(bitmap)
+        val out = ByteArrayOutputStream()
+        val usePng = rawMime == "image/png"
+        scaled.compress(
+            if (usePng) Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG,
+            if (usePng) 100 else 88,
+            out
+        )
+        if (scaled != bitmap) scaled.recycle()
+        bitmap.recycle()
+
+        val bytes = out.toByteArray()
+        if (bytes.size > MAX_ENCODED_BYTES) {
+            throw IllegalArgumentException("Processed image exceeds the 10 MB upload limit.")
+        }
+
+        ValidatedUploadPayload(
+            category = category,
+            mimeType = if (usePng) "image/png" else "image/jpeg",
+            base64Data = Base64.encodeToString(bytes, Base64.NO_WRAP),
+            originalName = queryFileName(context, uri)
+        )
+    }
+
+    private fun queryFileSizeBytes(context: Context, uri: Uri): Long {
+        return try {
+            context.contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { c ->
+                if (c.moveToFirst()) c.getLong(0) else 0L
+            } ?: 0L
+        } catch (_: Exception) {
+            0L
+        }
+    }
+
+    private fun queryFileName(context: Context, uri: Uri): String {
+        return try {
+            context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                if (c.moveToFirst()) c.getString(0).orEmpty() else "image.jpg"
+            } ?: "image.jpg"
+        } catch (_: Exception) {
+            "image.jpg"
+        }
+    }
+
+    private fun scaleIfNeeded(bitmap: Bitmap): Bitmap {
+        val maxSide = maxOf(bitmap.width, bitmap.height)
+        if (maxSide <= MAX_DIMENSION) return bitmap
+        val ratio = MAX_DIMENSION.toFloat() / maxSide.toFloat()
+        val w = (bitmap.width * ratio).toInt().coerceAtLeast(1)
+        val h = (bitmap.height * ratio).toInt().coerceAtLeast(1)
+        return Bitmap.createScaledBitmap(bitmap, w, h, true)
+    }
+
+    companion object {
+        private const val MAX_DIMENSION = 1280
+        private const val MAX_SOURCE_BYTES = 25L * 1024L * 1024L
+        private const val MAX_ENCODED_BYTES = 10 * 1024 * 1024
+        private val ALLOWED_MIME_TYPES = setOf("image/jpeg", "image/jpg", "image/png", "image/webp")
+    }
+}
+
+class GenerationRequestManager {
+    fun buildValidatedRequest(
+        request: VideoGenerationRequest,
+        firstFrameUploadId: String?,
+        lastFrameUploadId: String?,
+        referenceUploads: List<Pair<String, String>>
+    ): StructuredBackendRequest {
+        val original = request.originalPrompt.trim().ifBlank { request.prompt.trim() }
+        require(original.isNotBlank()) { "Prompt is required." }
+
+        when (request.mode) {
+            GenerationMode.TEXT_TO_VIDEO -> Unit
+            GenerationMode.IMAGE_TO_VIDEO -> require(!firstFrameUploadId.isNullOrBlank()) {
+                "Image to Video requires an uploaded starting image."
+            }
+            GenerationMode.FIRST_LAST_FRAME -> require(
+                !firstFrameUploadId.isNullOrBlank() && !lastFrameUploadId.isNullOrBlank()
+            ) {
+                "First Frame / Last Frame requires both uploaded frames."
+            }
+            GenerationMode.REFERENCE_TO_VIDEO,
+            GenerationMode.CHARACTER_REFERENCE -> require(referenceUploads.isNotEmpty()) {
+                "${request.mode.title} requires at least one uploaded reference image."
+            }
+        }
+
+        return StructuredBackendRequest(
+            modelId = request.engineId,
+            mode = request.mode.name,
+            originalPrompt = original,
+            enhancedPrompt = request.enhancedPrompt?.trim()?.takeIf { it.isNotBlank() && it != original },
+            durationSeconds = request.durationSeconds,
+            aspectRatio = request.aspectRatio.label,
+            resolution = request.resolution.label,
+            firstFrameUploadId = firstFrameUploadId,
+            lastFrameUploadId = lastFrameUploadId,
+            referenceUploads = referenceUploads
+        )
+    }
+}
+
+class VideoGenerationApi(
+    private val client: OkHttpClient = defaultHttpClient()
+) {
+    val backendBaseUrl: String
+        get() = BuildConfig.VIDEO_BACKEND_URL.trim().trimEnd('/')
+
+    val isBackendConfigured: Boolean
+        get() = backendBaseUrl.isNotEmpty()
+
+    suspend fun uploadImage(
+        baseUrl: String,
+        idToken: String,
+        payload: ValidatedUploadPayload
+    ): String = withContext(Dispatchers.IO) {
+        val json = JSONObject().apply {
+            put("category", payload.category)
+            put("mimeType", payload.mimeType)
+            put("base64Data", payload.base64Data)
+            put("originalName", payload.originalName)
+        }
+        val req = Request.Builder()
+            .url("$baseUrl/api/v1/uploads")
+            .addHeader("Authorization", "Bearer $idToken")
+            .post(json.toString().toRequestBody(JSON_MEDIA_TYPE))
+            .build()
+
+        client.newCall(req).execute().use { res ->
+            val str = res.body?.string().orEmpty()
+            if (!res.isSuccessful) {
+                throw BackendApiException.fromResponse(res.code, str)
+            }
+            JSONObject(str).optString("uploadId", "").ifBlank {
+                throw IllegalStateException("Upload response missing uploadId.")
+            }
+        }
+    }
+
+    suspend fun submitGeneration(
+        baseUrl: String,
+        idToken: String,
+        payload: StructuredBackendRequest
+    ): BackendJobSnapshot = withContext(Dispatchers.IO) {
+        val req = Request.Builder()
+            .url("$baseUrl/api/v1/videos/generate")
+            .addHeader("Authorization", "Bearer $idToken")
+            .post(payload.toJson().toString().toRequestBody(JSON_MEDIA_TYPE))
+            .build()
+
+        client.newCall(req).execute().use { res ->
+            val str = res.body?.string().orEmpty()
+            if (!res.isSuccessful) {
+                throw BackendApiException.fromResponse(res.code, str)
+            }
+            parseJobSnapshot(JSONObject(str))
+        }
+    }
+
+    suspend fun getJobStatus(
+        baseUrl: String,
+        idToken: String,
+        jobId: String
+    ): BackendJobSnapshot = withContext(Dispatchers.IO) {
+        val req = Request.Builder()
+            .url("$baseUrl/api/v1/videos/jobs/$jobId")
+            .addHeader("Authorization", "Bearer $idToken")
+            .get()
+            .build()
+
+        client.newCall(req).execute().use { res ->
+            val str = res.body?.string().orEmpty()
+            if (!res.isSuccessful) {
+                throw BackendApiException.fromResponse(res.code, str)
+            }
+            parseJobSnapshot(JSONObject(str))
+        }
+    }
+
+    suspend fun downloadCompletedVideo(
+        context: Context,
+        baseUrl: String,
+        idToken: String,
+        videoPath: String
+    ): File = withContext(Dispatchers.IO) {
+        val resolvedUrl = if (videoPath.startsWith("http")) videoPath else "$baseUrl$videoPath"
+        val dir = File(context.filesDir, "videos").apply { mkdirs() }
+        val outFile = File(dir, "lufash_${System.currentTimeMillis()}.mp4")
+        val req = Request.Builder()
+            .url(resolvedUrl)
+            .addHeader("Authorization", "Bearer $idToken")
+            .get()
+            .build()
+        client.newCall(req).execute().use { res ->
+            if (!res.isSuccessful) {
+                throw BackendApiException.fromResponse(res.code, res.body?.string().orEmpty())
+            }
+            res.body?.byteStream()?.use { input ->
+                outFile.outputStream().use { output -> input.copyTo(output) }
+            } ?: throw IllegalStateException("Empty video response stream.")
+        }
+        outFile
+    }
+
+    private fun parseJobSnapshot(json: JSONObject): BackendJobSnapshot {
+        val errObj = json.optJSONObject("error")
+        return BackendJobSnapshot(
+            jobId = json.optString("jobId", ""),
+            status = JobStatus.safeValueOf(json.optString("status", JobStatus.WAITING.name)),
+            videoPath = json.optString("videoUrl", "").takeIf { it.isNotBlank() && it != "null" },
+            errorCode = errObj?.optString("code"),
+            errorMessage = errObj?.optString("message")
+        )
+    }
+
+    companion object {
+        private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
+
+        fun defaultHttpClient(): OkHttpClient = OkHttpClient.Builder()
+            .connectTimeout(30, TimeUnit.SECONDS)
+            .readTimeout(90, TimeUnit.SECONDS)
+            .writeTimeout(90, TimeUnit.SECONDS)
+            .build()
+    }
+}
+
+class GenerationStatusManager {
+    fun progressForStatus(status: JobStatus, pollAttempt: Int = 1): Int = when (status) {
+        JobStatus.WAITING -> 15
+        JobStatus.QUEUED -> 15
+        JobStatus.PROCESSING -> (30 + pollAttempt * 2).coerceIn(30, 88)
+        JobStatus.COMPLETED -> 100
+        JobStatus.FAILED -> 0
+    }
+}
+
+class VideoOutputManager(
+    private val api: VideoGenerationApi
+) {
+    suspend fun fetchPrivateOutput(
+        context: Context,
+        baseUrl: String,
+        idToken: String,
+        videoPath: String
+    ): File = api.downloadCompletedVideo(context, baseUrl, idToken, videoPath)
+}
+
+class JobQueueManager(
+    private val repository: CreationsRepository
+) {
+    suspend fun createInitialJob(job: VideoGenerationJob): Result<String> =
+        repository.createJob(job.copy(status = JobStatus.WAITING.name))
+
+    suspend fun syncStatus(
+        jobId: String,
+        status: JobStatus,
+        progress: Int,
+        operationName: String? = null,
+        videoUrl: String? = null,
+        errorMessage: String? = null
+    ): Result<Unit> = repository.updateJobStatus(
+        jobId = jobId,
+        status = status,
+        progress = progress,
+        operationName = operationName,
+        videoUrl = videoUrl,
+        errorMessage = errorMessage
+    )
+}
+
+class BackendApiException(
+    val statusCode: Int,
+    val errorCode: String,
+    override val message: String
+) : IllegalStateException(message) {
+    companion object {
+        fun fromResponse(httpCode: Int, rawBody: String): BackendApiException {
+            return try {
+                val json = JSONObject(rawBody)
+                val err = json.optJSONObject("error")
+                val code = err?.optString("code", "HTTP_$httpCode") ?: "HTTP_$httpCode"
+                val msg = err?.optString("message", rawBody.take(200))
+                    ?.takeIf { it.isNotBlank() }
+                    ?: "Backend error (HTTP $httpCode)"
+                BackendApiException(httpCode, code, msg)
+            } catch (_: Exception) {
+                BackendApiException(httpCode, "HTTP_$httpCode", "Backend error (HTTP $httpCode)")
+            }
+        }
+    }
+}
+
+object GenerationErrorHandler {
+    fun toEngineResult(e: Exception, engineDisplayName: String): EngineGenerationResult {
+        if (e is CancellationException) throw e
+        if (e is BackendApiException && e.errorCode == "GPU_SERVER_NOT_CONFIGURED") {
+            return EngineGenerationResult.ConfigurationRequired(
+                engineName = engineDisplayName,
+                title = "Video Generation Not Yet Available",
+                guidance = e.message
+            )
+        }
+        return EngineGenerationResult.Failure(
+            message = e.localizedMessage ?: "Video generation failed."
+        )
+    }
+}

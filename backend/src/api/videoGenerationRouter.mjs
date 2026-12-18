@@ -1,0 +1,143 @@
+import { NotFoundError, ValidationError, formatErrorResponse } from "../errors/ErrorHandlingSystem.mjs";
+import { authenticateRequest } from "../middleware/authMiddleware.mjs";
+import { sanitizeJobResponse } from "../managers/JobQueueManager.mjs";
+
+export function createVideoGenerationHandler({
+  verifyToken,
+  rateLimiter,
+  authRateLimiter,
+  emailOtpManager,
+  requestManager,
+  fileUploadManager,
+  jobQueueManager,
+  videoOutputManager,
+  modelAdapter,
+}) {
+  return async function handleRequest(req, res) {
+    try {
+      const url = new URL(req.url || "/", "http://localhost");
+      const pathname = url.pathname;
+      const method = (req.method || "GET").toUpperCase();
+
+      if (method === "GET" && pathname === "/api/v1/health") {
+        return sendJson(res, 200, {
+          status: "ok",
+          model: modelAdapter.modelInfo,
+          emailOtpConfigured: emailOtpManager ? emailOtpManager.isConfigured() : false,
+        });
+      }
+
+      if (method === "POST" && pathname === "/api/v1/auth/email/send-otp" && emailOtpManager) {
+        const clientKey = extractClientKey(req);
+        if (authRateLimiter) authRateLimiter.check(`email_send:${clientKey}`);
+        const body = await readJsonBody(req, 32 * 1024);
+        const result = await emailOtpManager.sendOtp({ rawEmail: body.email });
+        return sendJson(res, 200, result);
+      }
+
+      if (method === "POST" && pathname === "/api/v1/auth/email/verify-otp" && emailOtpManager) {
+        const clientKey = extractClientKey(req);
+        if (authRateLimiter) authRateLimiter.check(`email_verify:${clientKey}`);
+        const body = await readJsonBody(req, 32 * 1024);
+        const result = await emailOtpManager.verifyOtp({
+          rawEmail: body.email,
+          rawCode: body.code,
+        });
+        return sendJson(res, 200, result);
+      }
+
+      const authUser = await authenticateRequest(req, { verifyToken, rateLimiter });
+
+      if (method === "POST" && pathname === "/api/v1/uploads") {
+        const body = await readJsonBody(req);
+        const saved = await fileUploadManager.saveImageUpload({
+          userId: authUser.uid,
+          category: body.category,
+          mimeType: body.mimeType,
+          base64Data: body.base64Data,
+          originalName: body.originalName,
+        });
+        return sendJson(res, 201, saved);
+      }
+
+      if (method === "POST" && pathname === "/api/v1/videos/generate") {
+        const body = await readJsonBody(req);
+        const normalized = requestManager.validateAndNormalize(body, { userId: authUser.uid });
+        const job = await jobQueueManager.enqueueAndDispatch(normalized);
+        return sendJson(res, 202, sanitizeJobResponse(job));
+      }
+
+      if (method === "GET" && pathname === "/api/v1/videos/history") {
+        const history = await jobQueueManager.listHistoryForUser({ userId: authUser.uid });
+        return sendJson(res, 200, { items: history });
+      }
+
+      const jobVideoMatch = pathname.match(/^\/api\/v1\/videos\/jobs\/([a-zA-Z0-9_-]+)\/video$/);
+      if (method === "GET" && jobVideoMatch) {
+        const jobId = jobVideoMatch[1];
+        const job = await jobQueueManager.getJobForUser({ userId: authUser.uid, jobId });
+        const file = await videoOutputManager.readOwnedVideoOutput({ userId: authUser.uid, job });
+        res.writeHead(200, {
+          "Content-Type": file.mimeType,
+          "Content-Length": String(file.bytes.byteLength),
+          "Content-Disposition": `inline; filename="${file.filename}"`,
+          "Cache-Control": "private, no-store",
+        });
+        res.end(file.bytes);
+        return;
+      }
+
+      const jobStatusMatch = pathname.match(/^\/api\/v1\/videos\/jobs\/([a-zA-Z0-9_-]+)$/);
+      if (method === "GET" && jobStatusMatch) {
+        const jobId = jobStatusMatch[1];
+        const job = await jobQueueManager.getJobForUser({ userId: authUser.uid, jobId });
+        return sendJson(res, 200, sanitizeJobResponse(job));
+      }
+
+      throw new NotFoundError(`Endpoint ${method} ${pathname} not found.`);
+    } catch (err) {
+      const formatted = formatErrorResponse(err);
+      return sendJson(res, formatted.statusCode, formatted.body);
+    }
+  };
+}
+
+async function readJsonBody(req, maxBytes = 25 * 1024 * 1024) {
+  if (req.body && typeof req.body === "object") {
+    return req.body;
+  }
+  const chunks = [];
+  let total = 0;
+  for await (const chunk of req) {
+    total += chunk.length;
+    if (total > maxBytes) {
+      throw new ValidationError("Request body exceeds maximum allowed size.");
+    }
+    chunks.push(chunk);
+  }
+  const raw = Buffer.concat(chunks).toString("utf8").trim();
+  if (!raw) return {};
+  try {
+    return JSON.parse(raw);
+  } catch {
+    throw new ValidationError("Invalid JSON request body.");
+  }
+}
+
+function sendJson(res, statusCode, payload) {
+  const json = JSON.stringify(payload);
+  res.writeHead(statusCode, {
+    "Content-Type": "application/json; charset=utf-8",
+    "Cache-Control": "no-store",
+  });
+  res.end(json);
+}
+
+function extractClientKey(req) {
+  const forwarded = req.headers?.["x-forwarded-for"];
+  if (typeof forwarded === "string" && forwarded.trim()) {
+    return forwarded.split(",")[0].trim();
+  }
+  return req.socket?.remoteAddress || "local-client";
+}
+

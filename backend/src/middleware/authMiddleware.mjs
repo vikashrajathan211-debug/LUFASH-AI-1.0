@@ -1,0 +1,80 @@
+import { RateLimitError, UnauthorizedError } from "../errors/ErrorHandlingSystem.mjs";
+
+export class SlidingWindowRateLimiter {
+  constructor({ maxRequests = 20, windowMs = 60_000 } = {}) {
+    this.maxRequests = maxRequests;
+    this.windowMs = windowMs;
+    this.buckets = new Map();
+  }
+
+  check(key) {
+    const now = Date.now();
+    const cutoff = now - this.windowMs;
+    const timestamps = (this.buckets.get(key) || []).filter((ts) => ts > cutoff);
+    if (timestamps.length >= this.maxRequests) {
+      throw new RateLimitError("Request limit exceeded. Please try again in a minute.");
+    }
+    timestamps.push(now);
+    this.buckets.set(key, timestamps);
+  }
+}
+
+export function createFirebaseTokenVerifier({
+  firebaseWebApiKey = process.env.FIREBASE_WEB_API_KEY || "",
+  fetchImpl = globalThis.fetch,
+} = {}) {
+  return async function verifyBearerToken(idToken) {
+    if (!idToken || typeof idToken !== "string") {
+      throw new UnauthorizedError("Missing Firebase authentication token.");
+    }
+    if (!firebaseWebApiKey) {
+      throw new UnauthorizedError(
+        "Server token verification is not configured. Set FIREBASE_WEB_API_KEY in backend/.env."
+      );
+    }
+
+    const endpoint = `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(
+      firebaseWebApiKey
+    )}`;
+    const response = await fetchImpl(endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ idToken }),
+      signal: AbortSignal.timeout(10_000),
+    });
+
+    if (!response.ok) {
+      throw new UnauthorizedError("Invalid or expired Firebase ID token.");
+    }
+
+    const data = await response.json();
+    const user = Array.isArray(data?.users) ? data.users[0] : null;
+    if (!user?.localId) {
+      throw new UnauthorizedError("Unable to resolve authenticated Firebase user.");
+    }
+
+    return {
+      uid: user.localId,
+      email: user.email || "",
+      phoneNumber: user.phoneNumber || "",
+    };
+  };
+}
+
+export async function authenticateRequest(req, { verifyToken, rateLimiter } = {}) {
+  const authHeader = req.headers?.authorization || req.headers?.Authorization || "";
+  if (typeof authHeader !== "string" || !authHeader.startsWith("Bearer ")) {
+    throw new UnauthorizedError("Authorization Bearer token is required.");
+  }
+
+  const token = authHeader.slice("Bearer ".length).trim();
+  const user = await verifyToken(token);
+  if (!user?.uid) {
+    throw new UnauthorizedError("Authenticated user ID missing.");
+  }
+
+  if (rateLimiter) {
+    rateLimiter.check(user.uid);
+  }
+  return user;
+}

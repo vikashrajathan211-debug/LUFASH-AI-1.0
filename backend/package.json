@@ -1,0 +1,11 @@
+{
+  "name": "lufash-ai-video-backend",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Modular backend foundation for the Lufash 1.0 private AI video generation engine",
+  "scripts": {
+    "start": "node src/server.mjs",
+    "test": "node --test tests/*.test.mjs"
+  }
+}

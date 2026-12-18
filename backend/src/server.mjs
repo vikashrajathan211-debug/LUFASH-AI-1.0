@@ -1,0 +1,76 @@
+import http from "node:http";
+import path from "node:path";
+import { GpuModelServerAdapter } from "./adapters/GpuModelServerAdapter.mjs";
+import { LufashModelAdapter } from "./adapters/LufashModelAdapter.mjs";
+import { createVideoGenerationHandler } from "./api/videoGenerationRouter.mjs";
+import { EmailOtpAuthManager } from "./managers/EmailOtpAuthManager.mjs";
+import { FileUploadManager } from "./managers/FileUploadManager.mjs";
+import { GenerationRequestManager } from "./managers/GenerationRequestManager.mjs";
+import { GenerationStatusManager } from "./managers/GenerationStatusManager.mjs";
+import { InMemoryJobStore, JobQueueManager } from "./managers/JobQueueManager.mjs";
+import { VideoOutputManager } from "./managers/VideoOutputManager.mjs";
+import {
+  SlidingWindowRateLimiter,
+  createFirebaseTokenVerifier,
+} from "./middleware/authMiddleware.mjs";
+
+export function createLufashBackendApp({
+  storageRoot = process.env.PRIVATE_STORAGE_DIR || path.resolve(process.cwd(), "storage", "private"),
+  verifyToken = createFirebaseTokenVerifier(),
+  gpuAdapter = new GpuModelServerAdapter(),
+  jobStore = new InMemoryJobStore(),
+  emailOtpManager = new EmailOtpAuthManager(),
+} = {}) {
+  const rateLimiter = new SlidingWindowRateLimiter({
+    maxRequests: Number(process.env.RATE_LIMIT_MAX_PER_MIN || 20),
+  });
+  const authRateLimiter = new SlidingWindowRateLimiter({
+    maxRequests: Number(process.env.AUTH_RATE_LIMIT_MAX_PER_MIN || 15),
+  });
+  const requestManager = new GenerationRequestManager();
+  const fileUploadManager = new FileUploadManager({ storageRoot });
+  const videoOutputManager = new VideoOutputManager({ storageRoot });
+  const statusManager = new GenerationStatusManager();
+  const modelAdapter = new LufashModelAdapter({ gpuAdapter, fileUploadManager });
+  const jobQueueManager = new JobQueueManager({
+    jobStore,
+    statusManager,
+    modelAdapter,
+    videoOutputManager,
+  });
+
+  const handler = createVideoGenerationHandler({
+    verifyToken,
+    rateLimiter,
+    authRateLimiter,
+    emailOtpManager,
+    requestManager,
+    fileUploadManager,
+    jobQueueManager,
+    videoOutputManager,
+    modelAdapter,
+  });
+
+  return {
+    handler,
+    modelAdapter,
+    jobQueueManager,
+    fileUploadManager,
+    videoOutputManager,
+    emailOtpManager,
+  };
+}
+
+const isEntrypoint =
+  typeof process !== "undefined" &&
+  process.argv[1] &&
+  import.meta.url === `file://${path.resolve(process.argv[1])}`;
+
+if (isEntrypoint) {
+  const port = Number(process.env.PORT || 8080);
+  const { handler } = createLufashBackendApp();
+  const server = http.createServer(handler);
+  server.listen(port, () => {
+    console.log(`Lufash 1.0 Video Backend listening on port ${port}`);
+  });
+}
