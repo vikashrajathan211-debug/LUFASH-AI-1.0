@@ -38,6 +38,7 @@ jobs:
 
         with:
              accept-android-sdk-licenses: true
+     packages: 'platforms;android-34'
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
