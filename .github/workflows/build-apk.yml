@@ -5,8 +5,8 @@ on:
     branches:
       - main
   workflow_dispatch:
-  
 jobs:
+
   build-debug-apk:
     name: Build Debug APK
     runs-on: ubuntu-latest
