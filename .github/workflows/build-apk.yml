@@ -1,39 +1,91 @@
 
-name: Build Android APK
+name: Lufash AI Android APK
 
 on:
   push:
     branches:
       - main
+      - master
+  pull_request:
+    branches:
+      - main
+      - master
   workflow_dispatch:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: lufash-android-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  build:
+  build-apk:
+    name: Build Lufash AI APK
     runs-on: ubuntu-latest
+    timeout-minutes: 45
 
     steps:
-      - name: Checkout repository
+      - name: Checkout Source Code
         uses: actions/checkout@v4
 
-      - name: Set up JDK 17
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Setup Java
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
-          cache: gradle
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Install Dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          elif [ -f pnpm-lock.yaml ]; then
+            corepack enable
+            pnpm install --frozen-lockfile
+          elif [ -f yarn.lock ]; then
+            corepack enable
+            yarn install --immutable
+          else
+            echo "No supported lockfile found."
+            exit 1
+          fi
 
-      - name: Grant execute permission for gradlew
-        run: chmod +x gradlew
+      - name: Build Web Application
+        run: npm run build
+
+      - name: Check Android Project
+        run: |
+          if [ ! -f android/gradlew ]; then
+            echo "Android project or Gradle wrapper not found."
+            echo "Configure Capacitor Android first."
+            exit 1
+          fi
+
+      - name: Sync Capacitor Android
+        run: |
+          if npm ls @capacitor/cli --depth=0 >/dev/null 2>&1; then
+            npx cap sync android
+          else
+            echo "Capacitor CLI not found. Using existing Android project."
+          fi
+
+      - name: Grant Gradle Permission
+        run: chmod +x android/gradlew
 
       - name: Build Debug APK
+        working-directory: android
         run: ./gradlew assembleDebug
 
-      - name: Upload APK artifact
+      - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: app-debug-apk
-          path: app/build/outputs/apk/debug/*.apk
+          name: Lufash-AI-Android-APK
+          path: android/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 30
           
