@@ -68,6 +68,8 @@ import com.example.ui.theme.GoldBright
 import com.example.ui.theme.GoldPrimary
 import com.example.ui.theme.StatusError
 import com.example.ui.theme.StatusErrorContainer
+import com.example.ui.theme.StatusSuccess
+import com.example.ui.theme.StatusSuccessContainer
 import com.example.ui.theme.StudioBlack
 import com.example.ui.theme.StudioBorder
 import com.example.ui.theme.StudioCharcoal
@@ -99,16 +101,24 @@ fun PhoneOtpLoginScreen(
 
     var isLoading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    var statusMessage by remember { mutableStateOf<String?>(null) }
     var maskedTarget by remember { mutableStateOf("") }
 
     val isOtpStep = verificationId != null
 
+    val resetToPhoneStep = {
+        verificationId = null
+        resendToken = null
+        resendCountdown = 0
+        otpCode = ""
+        errorMessage = null
+        statusMessage = null
+    }
+
     BackHandler {
         if (isOtpStep && !isLoading) {
-            verificationId = null
-            otpCode = ""
-            errorMessage = null
-        } else {
+            resetToPhoneStep()
+        } else if (!isLoading) {
             onBack()
         }
     }
@@ -137,13 +147,12 @@ fun PhoneOtpLoginScreen(
             IconButton(
                 onClick = {
                     if (isOtpStep && !isLoading) {
-                        verificationId = null
-                        otpCode = ""
-                        errorMessage = null
-                    } else {
+                        resetToPhoneStep()
+                    } else if (!isLoading) {
                         onBack()
                     }
                 },
+                enabled = !isLoading,
                 modifier = Modifier.testTag("phone_auth_back_button")
             ) {
                 Icon(
@@ -210,9 +219,29 @@ fun PhoneOtpLoginScreen(
                     textAlign = TextAlign.Center
                 )
 
+                if (!statusMessage.isNullOrBlank()) {
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("phone_status_banner"),
+                        shape = RoundedCornerShape(12.dp),
+                        color = StatusSuccessContainer,
+                        border = BorderStroke(1.dp, StatusSuccess.copy(alpha = 0.45f))
+                    ) {
+                        Text(
+                            text = statusMessage.orEmpty(),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextPrimary,
+                            modifier = Modifier.padding(12.dp)
+                        )
+                    }
+                }
+
                 if (!errorMessage.isNullOrBlank()) {
                     Surface(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("phone_error_banner"),
                         shape = RoundedCornerShape(12.dp),
                         color = StatusErrorContainer,
                         border = BorderStroke(1.dp, StatusError.copy(alpha = 0.45f))
@@ -235,7 +264,8 @@ fun PhoneOtpLoginScreen(
                     ) {
                         Box {
                             Surface(
-                                onClick = { countryDropdownExpanded = true },
+                                onClick = { if (!isLoading) countryDropdownExpanded = true },
+                                enabled = !isLoading,
                                 shape = RoundedCornerShape(14.dp),
                                 color = StudioPanel,
                                 border = BorderStroke(1.dp, StudioBorder),
@@ -322,6 +352,7 @@ fun PhoneOtpLoginScreen(
                             val e164 = PhoneAuthHelper.formatE164(selectedCountry, phoneDigits)
                             maskedTarget = PhoneAuthHelper.maskPhoneNumber(e164)
                             errorMessage = null
+                            statusMessage = null
                             isLoading = true
 
                             PhoneAuthHelper.sendOtpCode(
@@ -332,9 +363,11 @@ fun PhoneOtpLoginScreen(
                                 scope = scope,
                                 onCodeSent = { verId, token ->
                                     isLoading = false
+                                    otpCode = ""
                                     verificationId = verId
                                     resendToken = token
                                     resendCountdown = PhoneAuthHelper.RESEND_COOLDOWN_SECONDS
+                                    statusMessage = "6-digit SMS OTP sent to $maskedTarget."
                                 },
                                 onInstantAuthSuccess = {
                                     isLoading = false
@@ -403,6 +436,7 @@ fun PhoneOtpLoginScreen(
                         onClick = {
                             val verId = verificationId ?: return@Button
                             errorMessage = null
+                            statusMessage = null
                             isLoading = true
                             PhoneAuthHelper.verifyOtpCode(
                                 verificationId = verId,
@@ -452,13 +486,11 @@ fun PhoneOtpLoginScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         TextButton(
-                            onClick = {
-                                verificationId = null
-                                otpCode = ""
-                                errorMessage = null
-                            },
+                            onClick = resetToPhoneStep,
                             enabled = !isLoading,
-                            modifier = Modifier.height(48.dp)
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("change_number_button")
                         ) {
                             Text("Change Number", color = TextSecondary)
                         }
@@ -467,6 +499,7 @@ fun PhoneOtpLoginScreen(
                             onClick = {
                                 val e164 = PhoneAuthHelper.formatE164(selectedCountry, phoneDigits)
                                 errorMessage = null
+                                statusMessage = null
                                 isLoading = true
                                 PhoneAuthHelper.sendOtpCode(
                                     context = context,
@@ -476,9 +509,11 @@ fun PhoneOtpLoginScreen(
                                     scope = scope,
                                     onCodeSent = { verId, token ->
                                         isLoading = false
+                                        otpCode = ""
                                         verificationId = verId
                                         resendToken = token
                                         resendCountdown = PhoneAuthHelper.RESEND_COOLDOWN_SECONDS
+                                        statusMessage = "A new 6-digit SMS OTP was sent to $maskedTarget."
                                     },
                                     onInstantAuthSuccess = {
                                         isLoading = false
