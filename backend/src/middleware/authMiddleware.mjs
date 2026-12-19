@@ -53,11 +53,24 @@ export function createFirebaseTokenVerifier({
       throw new UnauthorizedError("Unable to resolve authenticated Firebase user.");
     }
 
+    let customClaims = {};
+    if (typeof user.customAttributes === "string" && user.customAttributes.trim()) {
+      try {
+        const parsed = JSON.parse(user.customAttributes);
+        if (parsed && typeof parsed === "object") customClaims = parsed;
+      } catch {
+        customClaims = {};
+      }
+    }
+
     return {
       uid: user.localId,
       email: user.email || "",
       emailVerified: Boolean(user.emailVerified),
       phoneNumber: user.phoneNumber || "",
+      role: typeof customClaims.role === "string" ? customClaims.role : "",
+      ownerAuth: typeof customClaims.owner_auth === "string" ? customClaims.owner_auth : "",
+      pinVer: typeof customClaims.pin_ver === "string" ? customClaims.pin_ver : "",
       signInProviders: Array.isArray(user.providerUserInfo)
         ? user.providerUserInfo.map((p) => p?.providerId).filter(Boolean)
         : [],
@@ -67,10 +80,18 @@ export function createFirebaseTokenVerifier({
 
 const E164_REGEX = /^\+[1-9]\d{6,14}$/;
 
-export function isOwnerUser(user, { ownerPhone = "", ownerEmail = "" } = {}) {
+export function isOwnerUser(user, { ownerPhone = "", ownerEmail = "", activePinVersion = "" } = {}) {
   if (!user) return false;
   const cleanPhone = String(ownerPhone || "").trim();
   if (cleanPhone && E164_REGEX.test(cleanPhone) && user.phoneNumber === cleanPhone) {
+    return true;
+  }
+  if (
+    activePinVersion &&
+    user.role === "owner" &&
+    user.ownerAuth === "pin" &&
+    user.pinVer === activePinVersion
+  ) {
     return true;
   }
   const cleanEmail = String(ownerEmail || "").trim().toLowerCase();

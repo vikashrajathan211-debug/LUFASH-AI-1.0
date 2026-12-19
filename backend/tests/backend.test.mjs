@@ -644,5 +644,132 @@ test("WanVideoAdapter enforces safe workspace ID and blocks disallowed download 
   assert.equal(validateSafeHttpUrl("https://cdn.example.com/v.mp4"), "https://cdn.example.com/v.mp4");
 });
 
+test("AdminPinAuthManager returns 503 when unconfigured, verifies PIN with signed RS256 owner claim, and rate-limits guesses", async () => {
+  const { generateKeyPairSync, createVerify } = await import("node:crypto");
+  const { AdminPinAuthManager } = await import("../src/managers/AdminPinAuthManager.mjs");
 
+  const unconfiguredApp = createLufashBackendApp({
+    storageRoot: tempDir,
+    verifyToken: mockVerifyToken,
+    gpuAdapter: new GpuModelServerAdapter({ serverUrl: "" }),
+    adminPin: "",
+    ownerEmail: "owner@example.com",
+  });
+  const res503 = await invokeHandler(unconfiguredApp.handler, {
+    method: "POST",
+    url: "/api/v1/auth/pin/verify",
+    body: { pin: "000000" },
+  });
+  assert.equal(res503.statusCode, 503);
+  assert.equal(res503.json.error.code, "ADMIN_PIN_NOT_CONFIGURED");
 
+  const { publicKey, privateKey } = generateKeyPairSync("rsa", {
+    modulusLength: 2048,
+    publicKeyEncoding: { type: "spki", format: "pem" },
+    privateKeyEncoding: { type: "pkcs8", format: "pem" },
+  });
+
+  const testSecretCode = "Test-Pin-Example-842";
+  const pinManager = new AdminPinAuthManager({
+    adminPin: testSecretCode,
+    ownerEmail: "owner@example.com",
+    serviceAccountClientEmail: "firebase-adminsdk@gen-lang-client-0883450272.iam.gserviceaccount.com",
+    serviceAccountPrivateKey: privateKey,
+    maxPerIpPerHour: 3,
+    maxGlobalPerHour: 10,
+  });
+
+  const pinVer = pinManager.getPinClaimVersion();
+  const verifyPinClaims = async (token) => {
+    if (token === "pin-owner") {
+      return {
+        uid: "owner_pin_1",
+        email: "owner@example.com",
+        emailVerified: true,
+        phoneNumber: "",
+        role: "owner",
+        ownerAuth: "pin",
+        pinVer,
+        signInProviders: [],
+      };
+    }
+    if (token === "stale-pin-owner") {
+      return {
+        uid: "owner_pin_old",
+        email: "owner@example.com",
+        emailVerified: true,
+        phoneNumber: "",
+        role: "owner",
+        ownerAuth: "pin",
+        pinVer: "oldversion00",
+        signInProviders: [],
+      };
+    }
+    throw new Error("Invalid token");
+  };
+
+  const { handler } = createLufashBackendApp({
+    storageRoot: tempDir,
+    verifyToken: verifyPinClaims,
+    gpuAdapter: new GpuModelServerAdapter({ serverUrl: "" }),
+    ownerEmail: "owner@example.com",
+    adminPinManager: pinManager,
+  });
+
+  const wrongRes = await invokeHandler(handler, {
+    method: "POST",
+    url: "/api/v1/auth/pin/verify",
+    headers: { "x-forwarded-for": "203.0.113.10" },
+    body: { pin: "wrong-code" },
+  });
+  assert.equal(wrongRes.statusCode, 400);
+
+  const okRes = await invokeHandler(handler, {
+    method: "POST",
+    url: "/api/v1/auth/pin/verify",
+    headers: { "x-forwarded-for": "203.0.113.10" },
+    body: { pin: testSecretCode },
+  });
+  assert.equal(okRes.statusCode, 200);
+  assert.equal(okRes.json.ok, true);
+  assert.equal(okRes.json.role, "owner");
+
+  const [hdrB64, payB64, sigB64] = okRes.json.customToken.split(".");
+  const verifier = createVerify("RSA-SHA256");
+  verifier.update(`${hdrB64}.${payB64}`);
+  assert.equal(verifier.verify(publicKey, sigB64, "base64url"), true);
+  const claims = JSON.parse(Buffer.from(payB64, "base64url").toString("utf8"));
+  assert.equal(claims.claims.role, "owner");
+  assert.equal(claims.claims.owner_auth, "pin");
+  assert.equal(claims.claims.pin_ver, pinVer);
+
+  const meValid = await invokeHandler(handler, {
+    method: "GET",
+    url: "/api/v1/me",
+    headers: { authorization: "Bearer pin-owner" },
+  });
+  assert.equal(meValid.json.role, "owner");
+  assert.equal(meValid.json.canGenerate, true);
+
+  const meStale = await invokeHandler(handler, {
+    method: "GET",
+    url: "/api/v1/me",
+    headers: { authorization: "Bearer stale-pin-owner" },
+  });
+  assert.equal(meStale.json.role, "user");
+  assert.equal(meStale.json.canGenerate, false);
+
+  await invokeHandler(handler, {
+    method: "POST",
+    url: "/api/v1/auth/pin/verify",
+    headers: { "x-forwarded-for": "203.0.113.10" },
+    body: { pin: "wrong-code-2" },
+  });
+  const limitedRes = await invokeHandler(handler, {
+    method: "POST",
+    url: "/api/v1/auth/pin/verify",
+    headers: { "x-forwarded-for": "203.0.113.10" },
+    body: { pin: testSecretCode },
+  });
+  assert.equal(limitedRes.statusCode, 429);
+});

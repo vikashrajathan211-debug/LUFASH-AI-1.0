@@ -1,0 +1,582 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>LUFASH AI</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0e0e0f">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@600;700&family=Manrope:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#0b0b0c;--panel:#161618;--line:#2a2a2d;--text:#f4f1ea;--dim:#9a9690;--gold:#d4af37;--gold2:#f0d98a;--blue:#3a5a8c;--err:#ff7a6b;--ok:#7fd1a0}
+*{box-sizing:border-box;margin:0}
+html,body{height:100%}
+body{background:var(--bg);color:var(--text);font:15px/1.5 Manrope,system-ui,sans-serif;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom);overflow-x:hidden}
+#bg{position:fixed;inset:0;z-index:0;width:100%;height:100%}
+.screen{position:relative;z-index:1;display:none;min-height:100%;padding:20px 16px;max-width:520px;margin:0 auto}
+.screen.on{display:block}
+.brand{font:700 30px 'Cormorant Garamond',serif;letter-spacing:.14em;color:var(--gold2)}
+.brand img{height:44px;vertical-align:middle}
+.sub{color:var(--dim);font-size:13px}
+#splash.on{display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:100vh;gap:14px}
+.spin{width:26px;height:26px;border:2px solid var(--line);border-top-color:var(--gold);border-radius:50%;animation:s 1s linear infinite}
+@keyframes s{to{transform:rotate(360deg)}}
+.card{background:rgba(22,22,24,.92);border:1px solid var(--line);border-radius:14px;padding:16px;margin-top:14px}
+h2{font:600 22px 'Cormorant Garamond',serif;margin-bottom:4px}
+button,input,textarea,select{font:inherit;color:inherit}
+input,textarea,select{width:100%;background:#0f0f10;border:1px solid var(--line);border-radius:10px;padding:12px;outline:none}
+input:focus,textarea:focus,select:focus,button:focus-visible{border-color:var(--gold);box-shadow:0 0 0 2px rgba(212,175,55,.25)}
+textarea{min-height:96px;resize:vertical}
+.btn{display:block;width:100%;padding:13px;border-radius:10px;border:1px solid var(--line);background:#1d1d20;cursor:pointer;margin-top:10px;font-weight:600}
+.btn.gold{background:linear-gradient(135deg,var(--gold),#a8821f);color:#111;border:0}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+.row{display:flex;gap:8px;margin-top:10px}
+.row>*{margin-top:0}
+.cc{width:104px;flex:none}
+.msg{margin-top:10px;font-size:13px;min-height:18px}
+.msg.err{color:var(--err)}.msg.ok{color:var(--ok)}
+.hd{display:flex;justify-content:space-between;align-items:center}
+.pill{font-size:12px;padding:3px 10px;border-radius:99px;border:1px solid var(--gold);color:var(--gold2)}
+.tabs{display:flex;gap:6px;overflow-x:auto;padding-bottom:4px;margin-top:14px}
+.tab{flex:none;padding:9px 13px;border-radius:99px;border:1px solid var(--line);background:transparent;cursor:pointer;font-size:13px;color:var(--dim)}
+.tab[aria-selected=true]{background:var(--gold);color:#111;border-color:var(--gold);font-weight:600}
+.drop{display:block;border:1px dashed var(--line);border-radius:10px;padding:16px;text-align:center;color:var(--dim);cursor:pointer;font-size:13px}
+.thumbs{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+.th{position:relative;width:78px;height:78px;border-radius:8px;overflow:hidden;border:1px solid var(--line)}
+.th img{width:100%;height:100%;object-fit:cover}
+.th button{position:absolute;top:2px;right:2px;width:22px;height:22px;border-radius:50%;border:0;background:rgba(0,0,0,.7);color:#fff;cursor:pointer}
+.th i{position:absolute;left:3px;bottom:2px;font-size:11px;font-style:normal;background:rgba(0,0,0,.6);padding:0 5px;border-radius:4px}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.lbl{font-size:13px;color:var(--dim);margin:14px 0 6px}
+.seg{display:flex;gap:6px;flex-wrap:wrap}
+.seg button{flex:1;min-width:58px;padding:10px 6px;border-radius:9px;border:1px solid var(--line);background:#0f0f10;cursor:pointer}
+.seg button[aria-pressed=true]{border-color:var(--gold);color:var(--gold2);background:#1a1710}
+.seg button:disabled{opacity:.35;cursor:not-allowed}
+.status{margin-top:14px;padding:12px;border-radius:10px;border:1px solid var(--line);font-size:14px}
+video{width:100%;border-radius:10px;margin-top:10px;background:#000}
+.chk{display:flex;gap:8px;align-items:center;margin-top:12px;font-size:13px;color:var(--dim)}
+.chk input{width:auto}
+a{color:var(--gold2)}
+.lens-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:10px}
+.lens{border:1px solid var(--line);border-radius:10px;padding:8px 6px;background:#0f0f10;cursor:pointer;text-align:center}
+.lens[aria-pressed=true]{border-color:var(--gold);background:#1a1710}
+.lens svg{width:100%;height:46px}
+.lens b{display:block;font-size:13px;margin-top:4px;color:var(--gold2)}
+.lens span{display:block;font-size:10.5px;color:var(--dim);line-height:1.3}
+@media (prefers-reduced-motion:reduce){.spin{animation:none}}
+</style>
+</head>
+<body>
+<canvas id="bg" aria-hidden="true"></canvas>
+
+<!-- SPLASH -->
+<section id="splash" class="screen on"><div class="brand"><img id="logoS" src="lufash-logo.png" alt="" onerror="this.remove()">LUFASH AI</div><div class="spin" role="status" aria-label="Loading"></div></section>
+
+<!-- LOGIN -->
+<section id="login" class="screen">
+  <div class="brand" style="margin-top:28px"><img src="lufash-logo.png" alt="" onerror="this.remove()">LUFASH AI</div>
+  <p class="sub">Cinematic AI video, from one workspace.</p>
+  <div class="card">
+    <button class="btn gold" id="gBtn">Continue with Google</button>
+
+    <div class="lbl">Email &amp; password</div>
+    <input id="apEmail" type="email" placeholder="Email address" autocomplete="username" value="vikashrajathan211@gmail.com">
+    <input id="apPass" type="password" placeholder="Password" autocomplete="current-password" style="margin-top:8px">
+    <div class="row">
+      <button class="btn gold" id="apLogin">Log in</button>
+      <button class="btn" id="apSetup">Create account</button>
+    </div>
+
+    <div class="lbl">Mobile number</div>
+    <div class="row"><select id="cc" class="cc" aria-label="Country code"><option value="+91" selected>+91 IN</option><option value="+1">+1 US</option><option value="+44">+44 UK</option><option value="+971">+971 AE</option><option value="+61">+61 AU</option><option value="+92">+92 PK</option><option value="+880">+880 BD</option></select><input id="ph" inputmode="numeric" maxlength="15" placeholder="Phone number" autocomplete="tel-national"></div>
+    <button class="btn" id="otpSend">Send OTP</button>
+    <div id="otpBox" hidden><div class="lbl">Enter the 6-digit OTP</div><input id="otp" inputmode="numeric" maxlength="6" placeholder="000000" autocomplete="one-time-code"><button class="btn gold" id="otpVerify">Verify and sign in</button></div>
+    <div id="recaptcha"></div>
+    <div class="lbl">Email (Gmail works too)</div>
+    <input id="em" type="email" placeholder="you@gmail.com" autocomplete="email">
+    <button class="btn" id="emSend">Send verification code</button>
+    <div id="emBox" hidden><input id="emCode" inputmode="numeric" maxlength="6" placeholder="6-digit code" style="margin-top:10px"><button class="btn gold" id="emVerify">Verify and sign in</button></div>
+    <button class="btn" id="guest" style="margin-top:16px">Continue as guest (preview only)</button>
+    <div class="msg" id="lmsg" role="alert"></div>
+  </div>
+
+  <div class="card">
+    <div class="lbl" style="margin-top:0">Admin Quick Access</div>
+    <div class="sub">Owner: Vikash Rajathan — +91 8000951663</div>
+    <input id="adminCode" type="password" inputmode="numeric" maxlength="64" placeholder="Admin login code" style="margin-top:10px" autocomplete="off">
+    <button class="btn gold" id="adminGo">Admin Login</button>
+    <div class="msg" id="amsg" role="alert"></div>
+  </div>
+</section>
+
+<!-- STUDIO -->
+<section id="studio" class="screen">
+  <div class="hd"><div class="brand" style="font-size:22px"><img src="lufash-logo.png" style="height:30px" alt="" onerror="this.remove()">LUFASH AI</div><div><span class="pill" id="role">Guest</span> <button class="tab" id="out">Sign out</button></div></div>
+
+  <div class="tabs" role="tablist" id="tabs"></div>
+
+  <div class="card" id="inputs"></div>
+
+  <div class="card">
+    <div class="lbl" style="margin-top:0">Duration</div>
+    <div class="seg" id="dur"></div>
+    <div class="lbl">Aspect ratio</div>
+    <div class="seg" id="ar"></div>
+    <div class="lbl">Quality</div>
+    <div class="seg" id="ql"></div>
+    <div class="lbl">Model</div>
+    <select id="model" aria-label="Model"><option value="lufash-1.0">Lufash 1.0</option></select>
+    <div class="sub" id="modelNote" style="margin-top:6px"></div>
+
+    <label class="chk" style="margin-top:16px;border-top:1px solid var(--line);padding-top:14px">
+      <input type="checkbox" id="cinema"> Cinema Mode — shoot it like a film, matched to your character references
+    </label>
+    <div id="cinemaBox" hidden>
+      <div class="sub" style="margin-top:6px">Pick the lens this shot is framed with. Each one changes how close, wide or compressed the shot feels — the same way it would on a real set.</div>
+      <div class="lens-grid" id="lensGrid"></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <textarea id="prompt" placeholder="Describe your video"></textarea>
+    <label class="chk"><input type="checkbox" id="enh"> Improve my prompt with Lufash Brain (you approve the result)</label>
+    <div id="enhBox" hidden class="status"><div class="sub">Suggested prompt. Edit it, then approve.</div><textarea id="enhTxt"></textarea><div class="row"><button class="btn" id="enhNo">Keep original</button><button class="btn gold" id="enhYes">Use this</button></div></div>
+    <button class="btn gold" id="gen">Generate Video</button>
+    <div class="status" id="st" hidden role="status"></div>
+    <div id="vid"></div>
+  </div>
+</section>
+
+<script type="module">
+/* ============ CONFIG: fill these in ============
+   FIREBASE_CONFIG: Firebase Console > Project settings > Your apps > Web app (add a Web app; the Android app id will NOT work here).
+   BACKEND_URL: your secure backend that holds all provider keys (Gemini, video model, ADMIN_PIN). Leave "" until it exists. */
+const FIREBASE_CONFIG = { apiKey:"", authDomain:"", projectId:"gen-lang-client-0883450272", appId:"", messagingSenderId:"201905900142" };
+const BACKEND_URL = "";
+/* Backend contract (you implement; owner role is decided ONLY there):
+   GET  /v1/me          (Bearer ID token) -> {role:"owner"|"user", canGenerate:boolean}
+   GET  /v1/models      -> [{id,name,qualities:["720p","1080p"]}]   (empty = no provider configured)
+   POST /v1/brain/enhance {mode,prompt,imageCount} -> {prompt}
+   POST /v1/jobs        multipart: payload(JSON)+files -> {jobId}
+   GET  /v1/jobs/:id    -> {status:"waiting"|"processing"|"completed"|"failed", videoUrl?, error?}
+   POST /v1/auth/pin/verify {pin} -> {customToken}
+   POST /v1/auth/email/start {email} / /verify {email,code} -> {customToken}  (real email provider required) */
+
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+import { getAuth, onAuthStateChanged, signOut, GoogleAuthProvider, signInWithPopup, RecaptchaVerifier, signInWithPhoneNumber, signInWithCustomToken, signInWithEmailAndPassword, createUserWithEmailAndPassword, sendEmailVerification } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+
+const $ = id => document.getElementById(id);
+const show = id => { document.querySelectorAll('.screen').forEach(s => s.classList.toggle('on', s.id === id)); };
+const say = (el, t, k) => { el.textContent = t; el.className = 'msg ' + (k || ''); };
+const lm = $('lmsg');
+const cleanBaseUrl = String(BACKEND_URL || '').trim().replace(/\/+$/, '');
+let activePollId = 0;
+let coolTimer = null;
+
+function safeHttpUrl(raw) {
+  if (typeof raw !== 'string' || !raw.trim()) return '';
+  try {
+    const u = new URL(raw.trim());
+    return (u.protocol === 'https:' || u.protocol === 'http:') ? u.toString() : '';
+  } catch (_) {
+    return '';
+  }
+}
+
+async function readJsonSafe(resp) {
+  const ct = resp.headers.get('content-type') || '';
+  if (!ct.includes('application/json')) return {};
+  try { return await resp.json(); } catch (_) { return {}; }
+}
+
+/* ---------- Background (soft gold/blue light + particles, paused when hidden, static on low power) ---------- */
+(function bg(){
+  const c = $('bg'), x = c.getContext('2d');
+  const low = matchMedia('(prefers-reduced-motion:reduce)').matches || (navigator.hardwareConcurrency || 4) <= 2;
+  let w, h, t = 0, run = !document.hidden;
+  const P = Array.from({length: low ? 0 : 36}, () => ({x:Math.random(), y:Math.random(), r:Math.random()*1.6+.4, v:Math.random()*.0004+.0001}));
+  const fit = () => { w = c.width = innerWidth; h = c.height = innerHeight; draw(); };
+  function glow(px, py, r, col){ const g = x.createRadialGradient(px,py,0,px,py,r); g.addColorStop(0,col); g.addColorStop(1,'rgba(0,0,0,0)'); x.fillStyle = g; x.fillRect(0,0,w,h); }
+  function draw(){
+    x.fillStyle = '#0b0b0c'; x.fillRect(0,0,w,h);
+    glow(w*(.25+.1*Math.sin(t)), h*.2, w*.7, 'rgba(212,175,55,.10)');
+    glow(w*(.8-.1*Math.cos(t*.8)), h*.75, w*.8, 'rgba(58,90,140,.14)');
+    x.fillStyle = 'rgba(240,217,138,.5)';
+    P.forEach(p => { p.y -= p.v; if (p.y < 0) p.y = 1; x.beginPath(); x.arc(p.x*w, p.y*h, p.r, 0, 6.3); x.fill(); });
+  }
+  function loop(){ if (!run || low) return; t += .004; draw(); requestAnimationFrame(loop); }
+  document.addEventListener('visibilitychange', () => { run = !document.hidden; loop(); });
+  addEventListener('resize', fit); fit(); loop();
+})();
+
+/* ---------- Firebase ---------- */
+const hasFb = !!(FIREBASE_CONFIG.apiKey && FIREBASE_CONFIG.appId);
+let auth = null, me = {role:'guest', canGenerate:false}, isGuest = false;
+if (hasFb) { auth = getAuth(initializeApp(FIREBASE_CONFIG)); }
+const fbErr = () => say(lm, 'Firebase is not configured. Add your Web app config in FIREBASE_CONFIG (see the comment at the top of this file).', 'err');
+
+const ERR = {
+  'auth/invalid-verification-code':'That OTP is wrong. Check the code and try again.',
+  'auth/code-expired':'That OTP has expired. Request a new one.',
+  'auth/invalid-phone-number':'Enter a valid phone number.',
+  'auth/too-many-requests':'Too many attempts. Wait a few minutes and try again.',
+  'auth/network-request-failed':'No network. Check your connection and try again.',
+  'auth/popup-closed-by-user':'Google sign-in was cancelled.',
+  'auth/unauthorized-domain':'This domain is not authorised in Firebase > Authentication > Settings > Authorized domains.',
+  'auth/operation-not-allowed':'This sign-in method is not enabled in Firebase Authentication.',
+  'auth/wrong-password':'Wrong password.',
+  'auth/invalid-credential':'Wrong email or password.',
+  'auth/user-not-found':'No account found for that email.',
+  'auth/weak-password':'Choose a stronger password (at least 8 characters).'
+};
+const fail = e => say(lm, ERR[e.code] || ('Sign-in failed: ' + (e.message || e.code)), 'err');
+
+$('gBtn').onclick = async () => { if (!auth) return fbErr(); try { await signInWithPopup(auth, new GoogleAuthProvider()); } catch (e) { fail(e); } };
+
+$('apSetup').onclick = async () => {
+  if (!auth) return fbErr();
+  const pass = $('apPass').value;
+  if (pass.length < 8) return say(lm, 'Choose a password with at least 8 characters.', 'err');
+  try {
+    const cred = await createUserWithEmailAndPassword(auth, $('apEmail').value.trim(), pass);
+    try { await sendEmailVerification(cred.user); } catch (_) {}
+    say(lm, 'Account created. Owner access requires verified Google sign-in, verified phone OTP, or Admin Quick Access.', 'ok');
+  } catch (e) {
+    e.code === 'auth/email-already-in-use' ? say(lm, 'Account already exists — use Log in instead.', 'err') : fail(e);
+  }
+};
+$('apLogin').onclick = async () => {
+  if (!auth) return fbErr();
+  try { await signInWithEmailAndPassword(auth, $('apEmail').value.trim(), $('apPass').value); }
+  catch (e) { fail(e); }
+};
+
+let verifier = null, confirmation = null, cool = 0;
+$('otpSend').onclick = async () => {
+  if (!auth) return fbErr();
+  const digits = $('ph').value.replace(/\D/g, '');
+  if (digits.length < 6) return say(lm, 'Enter a valid phone number.', 'err');
+  const num = $('cc').value + digits;
+  const b = $('otpSend'); b.disabled = true; say(lm, 'Sending OTP...');
+  try {
+    verifier = verifier || new RecaptchaVerifier(auth, 'recaptcha', {size:'invisible'});
+    confirmation = await signInWithPhoneNumber(auth, num, verifier);
+    $('otpBox').hidden = false; say(lm, 'OTP sent by SMS.', 'ok');
+    if (coolTimer) clearInterval(coolTimer);
+    cool = 30;
+    coolTimer = setInterval(() => {
+      b.textContent = cool > 0 ? `Resend in ${cool--}s` : 'Resend OTP';
+      if (cool < 0) { clearInterval(coolTimer); coolTimer = null; b.disabled = false; }
+    }, 1000);
+  } catch (e) { b.disabled = false; try { verifier && verifier.clear(); } catch (_) {} verifier = null; fail(e); }
+};
+$('otpVerify').onclick = async () => {
+  if (!confirmation) return;
+  const b = $('otpVerify'); b.disabled = true;
+  try { await confirmation.confirm($('otp').value.trim()); } catch (e) { fail(e); } finally { b.disabled = false; }
+};
+
+$('emSend').onclick = async () => {
+  if (!cleanBaseUrl) return say(lm, 'Email codes need a backend with an email service. Set BACKEND_URL first.', 'err');
+  try {
+    const r = await fetch(cleanBaseUrl + '/v1/auth/email/start', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({email:$('em').value.trim()})});
+    const j = await readJsonSafe(r);
+    if (!r.ok) throw new Error(j.error || ('Server returned ' + r.status));
+    $('emBox').hidden = false; say(lm, 'Code sent. Check your inbox.', 'ok');
+  } catch (e) { say(lm, 'Could not send the code: ' + e.message, 'err'); }
+};
+$('emVerify').onclick = async () => {
+  if (!auth) return fbErr();
+  if (!cleanBaseUrl) return say(lm, 'Set BACKEND_URL first.', 'err');
+  try {
+    const r = await fetch(cleanBaseUrl + '/v1/auth/email/verify', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({email:$('em').value.trim(), code:$('emCode').value.trim()})});
+    const j = await readJsonSafe(r);
+    if (!r.ok) throw new Error(j.error || 'Code rejected or expired');
+    await signInWithCustomToken(auth, j.customToken);
+  } catch (e) { say(lm, e.message, 'err'); }
+};
+
+$('adminGo').onclick = async () => {
+  const am = $('amsg');
+  if (!auth) return say(am, 'Firebase is not configured.', 'err');
+  if (!cleanBaseUrl) return say(am, 'Set BACKEND_URL first — the code is checked on the server.', 'err');
+  const pin = $('adminCode').value.trim();
+  if (!pin) return say(am, 'Enter the code.', 'err');
+  $('adminGo').disabled = true;
+  try {
+    const r = await fetch(cleanBaseUrl + '/v1/auth/pin/verify', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({pin})});
+    const j = await readJsonSafe(r);
+    if (!r.ok) throw new Error(j.error || 'Could not sign in');
+    if (!j.customToken) throw new Error('Invalid server response');
+    $('adminCode').value = '';
+    say(am, '', '');
+    await signInWithCustomToken(auth, j.customToken);
+  } catch (e) { say(am, e.message, 'err'); }
+  finally { $('adminGo').disabled = false; }
+};
+
+$('guest').onclick = () => { isGuest = true; me = {role:'guest', canGenerate:false}; enter(); };
+$('out').onclick = async () => {
+  activePollId += 1;
+  isGuest = false;
+  if (auth) await signOut(auth);
+  show('login');
+};
+
+async function authed(path, opt = {}) {
+  const tok = auth && auth.currentUser ? await auth.currentUser.getIdToken() : '';
+  opt.headers = Object.assign({Authorization:'Bearer ' + tok}, opt.headers || {});
+  return fetch(cleanBaseUrl + path, opt);
+}
+
+async function loadMe() {
+  me = {role:'user', canGenerate:false};
+  if (!cleanBaseUrl) return;
+  try { const r = await authed('/v1/me'); if (r.status === 401) { await signOut(auth); return; } if (r.ok) me = await r.json(); } catch (_) {}
+}
+
+function enter() {
+  $('role').textContent = me.role === 'owner' ? 'Owner' : me.role === 'guest' ? 'Guest' : 'Member';
+  show('studio'); loadModels(); render();
+}
+
+if (auth) onAuthStateChanged(auth, async u => { if (u) { isGuest = false; await loadMe(); enter(); } else if (!isGuest) show('login'); });
+setTimeout(() => { if (!auth) show('login'); }, 1200);
+
+/* ---------- Studio state ---------- */
+const MODES = [
+  ['text','Text to Video'], ['image','Image to Video'], ['omni','Omni Reference'], ['frames','First / Last Frame'], ['char','Character Reference']
+];
+const S = { mode:'text', dur:5, ar:'16:9', ql:'720p', refs:{image:[], omni:[], first:[], last:[], char:[]}, models:[], enhanced:null, cinema:false, lens:'35' };
+
+/* ---------- Cinema Mode: camera lenses used in real film production ---------- */
+const LENSES = [
+  { mm:'14', name:'14mm', use:'Ultra-wide — vast landscapes, tight interiors', fov:114 },
+  { mm:'24', name:'24mm', use:'Wide — establishing shots, environment with subject', fov:84 },
+  { mm:'35', name:'35mm', use:'Director\u2019s lens — natural, most scenes', fov:63 },
+  { mm:'50', name:'50mm', use:'Standard — sees like the human eye', fov:46 },
+  { mm:'85', name:'85mm', use:'Portrait — close-ups, soft background blur', fov:28 },
+  { mm:'135', name:'135mm', use:'Telephoto — distant subjects, compressed look', fov:18 }
+];
+function buildLensSvg(fov) {
+  const ns = 'http://www.w3.org/2000/svg';
+  const cx = 50, cy = 46, r = 34;
+  const a1 = (90 - fov / 2) * Math.PI / 180, a2 = (90 + fov / 2) * Math.PI / 180;
+  const x1 = cx - r * Math.cos(a1), y1 = cy - r * Math.sin(a1);
+  const x2 = cx + r * Math.cos(a1), y2 = cy - r * Math.sin(a1);
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('viewBox', '0 0 100 60');
+  const path = document.createElementNS(ns, 'path');
+  path.setAttribute('d', `M${cx} ${cy} L${x1.toFixed(1)} ${y1.toFixed(1)} A${r} ${r} 0 0 1 ${x2.toFixed(1)} ${y2.toFixed(1)} Z`);
+  path.setAttribute('fill', 'rgba(212,175,55,.18)');
+  path.setAttribute('stroke', 'var(--gold)');
+  path.setAttribute('stroke-width', '1');
+  const dot = document.createElementNS(ns, 'circle');
+  dot.setAttribute('cx', String(cx));
+  dot.setAttribute('cy', String(cy));
+  dot.setAttribute('r', '3.2');
+  dot.setAttribute('fill', 'var(--gold2)');
+  svg.append(path, dot);
+  return svg;
+}
+function renderLenses() {
+  const g = $('lensGrid'); if (!g) return; g.textContent = '';
+  LENSES.forEach(l => {
+    const d = document.createElement('button');
+    d.type = 'button';
+    d.className = 'lens';
+    d.setAttribute('aria-pressed', String(S.lens === l.mm));
+    const title = document.createElement('b');
+    title.textContent = l.name;
+    const desc = document.createElement('span');
+    desc.textContent = l.use;
+    d.append(buildLensSvg(l.fov), title, desc);
+    d.onclick = () => { S.lens = l.mm; renderLenses(); };
+    g.append(d);
+  });
+}
+$('cinema').onchange = () => { S.cinema = $('cinema').checked; $('cinemaBox').hidden = !S.cinema; if (S.cinema) renderLenses(); };
+
+function renderTabs() {
+  $('tabs').textContent = '';
+  MODES.forEach(([k, n]) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'tab';
+    b.role = 'tab';
+    b.textContent = n;
+    b.setAttribute('aria-selected', String(S.mode === k));
+    b.onclick = () => { S.mode = k; render(); };
+    $('tabs').append(b);
+  });
+}
+
+function slot(key, label, multi) {
+  const wrap = document.createElement('div');
+  const lbl = document.createElement('div');
+  lbl.className = 'lbl';
+  lbl.style.marginTop = '0';
+  lbl.textContent = label;
+  wrap.append(lbl);
+  const list = S.refs[key];
+  const th = document.createElement('div'); th.className = 'thumbs';
+  list.forEach((f, i) => {
+    const d = document.createElement('div'); d.className = 'th';
+    const img = document.createElement('img');
+    img.alt = `Reference ${i + 1}`;
+    img.src = f.url;
+    d.append(img);
+    if (multi) {
+      const idx = document.createElement('i');
+      idx.textContent = String(i + 1);
+      d.append(idx);
+    }
+    const rm = document.createElement('button');
+    rm.type = 'button';
+    rm.setAttribute('aria-label', 'Remove');
+    rm.textContent = '×';
+    rm.onclick = () => { URL.revokeObjectURL(f.url); list.splice(i, 1); render(); };
+    d.append(rm);
+    th.append(d);
+  });
+  wrap.append(th);
+  const l = document.createElement('label'); l.className = 'drop'; l.style.marginTop = '8px';
+  const inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'image/*'; inp.hidden = true;
+  if (multi || !list.length) {
+    l.textContent = list.length ? 'Add another image' : 'Tap to choose an image';
+    inp.multiple = !!multi;
+    inp.onchange = () => { [...inp.files].forEach(f => list.push({file:f, url:URL.createObjectURL(f)})); render(); };
+  } else {
+    l.textContent = 'Replace image';
+    inp.onchange = () => { if (inp.files[0]) { URL.revokeObjectURL(list[0].url); list[0] = {file:inp.files[0], url:URL.createObjectURL(inp.files[0])}; render(); } };
+  }
+  l.append(inp); wrap.append(l);
+  return wrap;
+}
+
+function renderInputs() {
+  const box = $('inputs'); box.textContent = '';
+  if (S.mode === 'text') {
+    const d = document.createElement('div');
+    d.className = 'sub';
+    d.textContent = 'Text to Video uses your prompt only.';
+    box.append(d);
+  }
+  if (S.mode === 'image') box.append(slot('image', 'Reference image', false));
+  if (S.mode === 'omni') box.append(slot('omni', 'Reference images (order is kept)', true));
+  if (S.mode === 'frames') { const g = document.createElement('div'); g.className = 'two'; g.append(slot('first', 'First frame', false), slot('last', 'Last frame', false)); box.append(g); }
+  if (S.mode === 'char') box.append(slot('char', 'Character references', true));
+}
+
+function seg(id, vals, cur, set, dis) {
+  const el = $(id); el.textContent = '';
+  vals.forEach(v => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = typeof v === 'number' ? v + 's' : v;
+    b.setAttribute('aria-pressed', String(v === cur));
+    b.disabled = !!(dis && dis(v));
+    b.onclick = () => { set(v); render(); };
+    el.append(b);
+  });
+}
+
+function modelCaps() { return S.models.find(m => m.id === $('model').value); }
+
+function render() {
+  renderTabs(); renderInputs();
+  if (S.mode === 'char' && !S.cinema && !render.suggested) { render.suggested = true; S.cinema = true; $('cinema').checked = true; $('cinemaBox').hidden = false; renderLenses(); }
+  seg('dur', [5,6,8,10], S.dur, v => S.dur = v);
+  seg('ar', ['16:9','9:16','1:1'], S.ar, v => S.ar = v);
+  const q1080 = !!(modelCaps() && modelCaps().qualities.includes('1080p'));
+  if (!q1080 && S.ql === '1080p') S.ql = '720p';
+  seg('ql', ['720p','1080p'], S.ql, v => S.ql = v, v => v === '1080p' && !q1080);
+  $('gen').disabled = false;
+}
+
+async function loadModels() {
+  const n = $('modelNote');
+  if (!cleanBaseUrl) { n.textContent = 'No generation provider is configured yet.'; return; }
+  try { const r = await authed('/v1/models'); S.models = r.ok ? await r.json() : []; } catch (_) { S.models = []; }
+  n.textContent = S.models.length ? '' : 'No generation provider is configured on the backend yet.';
+  render();
+}
+
+/* ---------- Lufash Brain: prompt enhancement (user approves) ---------- */
+$('enh').onchange = () => { if (!$('enh').checked) $('enhBox').hidden = true; };
+async function enhance() {
+  if (!cleanBaseUrl) throw new Error('Prompt improvement needs the backend (BACKEND_URL).');
+  const r = await authed('/v1/brain/enhance', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({mode:S.mode, prompt:$('prompt').value, imageCount:refsFor().length})});
+  const j = await readJsonSafe(r);
+  if (!r.ok) throw new Error(j.error || ('Prompt improvement failed (' + r.status + ').'));
+  return j.prompt;
+}
+function waitApproval(text) {
+  return new Promise(res => { $('enhTxt').value = text; $('enhBox').hidden = false; $('enhYes').onclick = () => { $('enhBox').hidden = true; res($('enhTxt').value); }; $('enhNo').onclick = () => { $('enhBox').hidden = true; res(null); }; });
+}
+
+function refsFor() {
+  const m = S.mode, R = S.refs;
+  if (m === 'image') return R.image.map(f => ['image', f]);
+  if (m === 'omni') return R.omni.map(f => ['omni', f]);
+  if (m === 'char') return R.char.map(f => ['char', f]);
+  if (m === 'frames') return [...R.first.map(f => ['first', f]), ...R.last.map(f => ['last', f])];
+  return [];
+}
+
+/* ---------- Generate ---------- */
+const st = $('st');
+const setSt = (t, k) => { st.hidden = false; st.textContent = t; st.style.color = k === 'err' ? 'var(--err)' : k === 'ok' ? 'var(--ok)' : ''; };
+
+$('gen').onclick = async () => {
+  $('vid').textContent = '';
+  if (isGuest || me.role === 'guest') return setSt('Guests can preview the studio only. Sign in to generate.', 'err');
+  const prompt = $('prompt').value.trim();
+  if (!prompt) return setSt('Write a prompt first.', 'err');
+  const need = {image:1, omni:1, char:1}[S.mode];
+  if (S.mode === 'frames' && (!S.refs.first.length || !S.refs.last.length)) return setSt('Add both a first frame and a last frame.', 'err');
+  if (need && !refsFor().length) return setSt('Add at least one reference image for this mode.', 'err');
+  if (!cleanBaseUrl) return setSt('Generation requires a configured provider. Set BACKEND_URL to your backend.', 'err');
+  if (!me.canGenerate) return setSt('Your account is not authorised to generate videos.', 'err');
+  if (!S.models.length) return setSt('The backend has no generation model configured.', 'err');
+
+  const pollId = ++activePollId;
+  $('gen').disabled = true;
+  try {
+    let approved = null;
+    if ($('enh').checked) { setSt('Improving prompt...'); const e = await enhance(); approved = await waitApproval(e); }
+    setSt('Uploading...');
+    const payload = {mode:S.mode, originalPrompt:prompt, approvedPrompt:approved, duration:S.dur, aspectRatio:S.ar, quality:S.ql, model:$('model').value, refs:refsFor().map(([role], i) => ({role, order:i})), cinemaMode:S.cinema, lensMm:S.cinema ? S.lens : null, characterLock:S.mode === 'char'};
+    const fd = new FormData(); fd.append('payload', JSON.stringify(payload));
+    refsFor().forEach(([role, f], i) => fd.append('file_' + i, f.file, f.file.name));
+    const r = await authed('/v1/jobs', {method:'POST', body:fd});
+    const j = await readJsonSafe(r);
+    if (!r.ok) throw new Error(j.error || ('Request rejected (' + r.status + ').'));
+    await poll(j.jobId, pollId);
+  } catch (e) { if (pollId === activePollId) setSt('Generation failed: ' + e.message, 'err'); }
+  finally { $('gen').disabled = false; }
+};
+
+async function poll(id, pollId) {
+  const label = {waiting:'Waiting in queue...', processing:'Processing...'};
+  for (let i = 0; i < 180; i++) {
+    if (pollId !== activePollId) return;
+    const r = await authed('/v1/jobs/' + encodeURIComponent(id));
+    const j = await readJsonSafe(r);
+    if (!r.ok) throw new Error(j.error || ('Status check failed (' + r.status + ').'));
+    if (j.status === 'completed' && j.videoUrl) {
+      const safeUrl = safeHttpUrl(j.videoUrl);
+      if (!safeUrl) throw new Error('Invalid video URL returned by server.');
+      setSt('Completed.', 'ok');
+      const v = document.createElement('video'); v.controls = true; v.playsInline = true; v.src = safeUrl; $('vid').append(v);
+      return;
+    }
+    if (j.status === 'failed') throw new Error(j.error || 'The provider reported a failure.');
+    setSt(label[j.status] || 'Working...');
+    await new Promise(r => setTimeout(r, 4000));
+  }
+  throw new Error('Generation timed out while waiting for the server.');
+}
+</script>
+</body>
+</html>

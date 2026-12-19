@@ -3,6 +3,7 @@ import path from "node:path";
 import { createVideoProviderAdapter } from "./adapters/ProviderAdapters.mjs";
 import { LufashModelAdapter } from "./adapters/LufashModelAdapter.mjs";
 import { createVideoGenerationHandler } from "./api/videoGenerationRouter.mjs";
+import { AdminPinAuthManager } from "./managers/AdminPinAuthManager.mjs";
 import { EmailOtpAuthManager } from "./managers/EmailOtpAuthManager.mjs";
 import { FileUploadManager } from "./managers/FileUploadManager.mjs";
 import { GenerationRequestManager } from "./managers/GenerationRequestManager.mjs";
@@ -20,8 +21,10 @@ export function createLufashBackendApp({
   gpuAdapter = createVideoProviderAdapter(),
   jobStore = new InMemoryJobStore(),
   emailOtpManager = new EmailOtpAuthManager(),
+  adminPin = process.env.ADMIN_PIN || "",
   ownerPhone = process.env.OWNER_PHONE || "",
   ownerEmail = process.env.OWNER_EMAIL || "",
+  adminPinManager = new AdminPinAuthManager({ adminPin, ownerEmail }),
 } = {}) {
   const rateLimiter = new SlidingWindowRateLimiter({
     maxRequests: Number(process.env.RATE_LIMIT_MAX_PER_MIN || 20),
@@ -46,6 +49,7 @@ export function createLufashBackendApp({
     rateLimiter,
     authRateLimiter,
     emailOtpManager,
+    adminPinManager,
     requestManager,
     fileUploadManager,
     jobQueueManager,
@@ -62,6 +66,7 @@ export function createLufashBackendApp({
     fileUploadManager,
     videoOutputManager,
     emailOtpManager,
+    adminPinManager,
   };
 }
 

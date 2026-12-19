@@ -7,6 +7,7 @@ export function createVideoGenerationHandler({
   rateLimiter,
   authRateLimiter,
   emailOtpManager,
+  adminPinManager,
   requestManager,
   fileUploadManager,
   jobQueueManager,
@@ -15,7 +16,14 @@ export function createVideoGenerationHandler({
   ownerPhone = "",
   ownerEmail = "",
 }) {
-  const hasOwnerConfig = Boolean(String(ownerPhone || "").trim() || String(ownerEmail || "").trim());
+  const hasOwnerConfig = Boolean(
+    String(ownerPhone || "").trim() ||
+    String(ownerEmail || "").trim() ||
+    (adminPinManager && adminPinManager.hasPin())
+  );
+  const activePinVersion = adminPinManager && adminPinManager.isConfigured()
+    ? adminPinManager.getPinClaimVersion()
+    : "";
   return async function handleRequest(req, res) {
     try {
       const url = new URL(req.url || "/", "http://localhost");
@@ -27,6 +35,7 @@ export function createVideoGenerationHandler({
           status: "ok",
           model: modelAdapter.modelInfo,
           emailOtpConfigured: emailOtpManager ? emailOtpManager.isConfigured() : false,
+          adminPinConfigured: adminPinManager ? adminPinManager.isConfigured() : false,
         });
       }
 
@@ -49,10 +58,20 @@ export function createVideoGenerationHandler({
         return sendJson(res, 200, result);
       }
 
+      if (method === "POST" && pathname === "/api/v1/auth/pin/verify" && adminPinManager) {
+        const clientKey = extractClientKey(req);
+        const body = await readJsonBody(req, 16 * 1024);
+        const result = await adminPinManager.verifyPin({
+          rawPin: body.pin,
+          clientKey,
+        });
+        return sendJson(res, 200, result);
+      }
+
       const authUser = await authenticateRequest(req, { verifyToken, rateLimiter });
 
       if (method === "GET" && pathname === "/api/v1/me") {
-        const owner = isOwnerUser(authUser, { ownerPhone, ownerEmail });
+        const owner = isOwnerUser(authUser, { ownerPhone, ownerEmail, activePinVersion });
         return sendJson(res, 200, {
           role: owner ? "owner" : "user",
           canGenerate: hasOwnerConfig ? owner : true,
@@ -72,7 +91,7 @@ export function createVideoGenerationHandler({
       }
 
       if (method === "POST" && pathname === "/api/v1/videos/generate") {
-        if (hasOwnerConfig && !isOwnerUser(authUser, { ownerPhone, ownerEmail })) {
+        if (hasOwnerConfig && !isOwnerUser(authUser, { ownerPhone, ownerEmail, activePinVersion })) {
           throw new ForbiddenError("Not authorised to generate videos.");
         }
         const body = await readJsonBody(req);
