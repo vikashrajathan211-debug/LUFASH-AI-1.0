@@ -1,5 +1,5 @@
-import { NotFoundError, ValidationError, formatErrorResponse } from "../errors/ErrorHandlingSystem.mjs";
-import { authenticateRequest } from "../middleware/authMiddleware.mjs";
+import { ForbiddenError, NotFoundError, ValidationError, formatErrorResponse } from "../errors/ErrorHandlingSystem.mjs";
+import { authenticateRequest, isOwnerUser } from "../middleware/authMiddleware.mjs";
 import { sanitizeJobResponse } from "../managers/JobQueueManager.mjs";
 
 export function createVideoGenerationHandler({
@@ -12,7 +12,10 @@ export function createVideoGenerationHandler({
   jobQueueManager,
   videoOutputManager,
   modelAdapter,
+  ownerPhone = "",
+  ownerEmail = "",
 }) {
+  const hasOwnerConfig = Boolean(String(ownerPhone || "").trim() || String(ownerEmail || "").trim());
   return async function handleRequest(req, res) {
     try {
       const url = new URL(req.url || "/", "http://localhost");
@@ -48,6 +51,14 @@ export function createVideoGenerationHandler({
 
       const authUser = await authenticateRequest(req, { verifyToken, rateLimiter });
 
+      if (method === "GET" && pathname === "/api/v1/me") {
+        const owner = isOwnerUser(authUser, { ownerPhone, ownerEmail });
+        return sendJson(res, 200, {
+          role: owner ? "owner" : "user",
+          canGenerate: hasOwnerConfig ? owner : true,
+        });
+      }
+
       if (method === "POST" && pathname === "/api/v1/uploads") {
         const body = await readJsonBody(req);
         const saved = await fileUploadManager.saveImageUpload({
@@ -61,6 +72,9 @@ export function createVideoGenerationHandler({
       }
 
       if (method === "POST" && pathname === "/api/v1/videos/generate") {
+        if (hasOwnerConfig && !isOwnerUser(authUser, { ownerPhone, ownerEmail })) {
+          throw new ForbiddenError("Not authorised to generate videos.");
+        }
         const body = await readJsonBody(req);
         const normalized = requestManager.validateAndNormalize(body, { userId: authUser.uid });
         const job = await jobQueueManager.enqueueAndDispatch(normalized);

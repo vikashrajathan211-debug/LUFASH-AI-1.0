@@ -3,7 +3,8 @@
 
  Environment variables (never put these in the frontend or GitHub):
    FIREBASE_SERVICE_ACCOUNT  full service-account JSON as one line (Firebase Console > Project settings > Service accounts)
-   OWNER_PHONE               owner number in E.164 form, e.g. +918000951663
+   OWNER_PHONE               owner number in E.164 form, e.g. +918000951663 (optional if OWNER_EMAIL is set)
+   OWNER_EMAIL               your own Google account email, e.g. you@gmail.com (no phone billing needed)
    ALLOWED_ORIGINS           comma-separated frontend origins, e.g. https://your-app.example
    GEMINI_API_KEY            optional, used only for prompt improvement
    GEMINI_MODEL              optional, default gemini-2.5-flash
@@ -34,6 +35,7 @@ const nodemailer = require('nodemailer');
 
 const E = process.env;
 const OWNER_PHONE = (E.OWNER_PHONE || '').trim();
+const OWNER_EMAIL = (E.OWNER_EMAIL !== undefined ? E.OWNER_EMAIL : 'vikashrajathan211@gmail.com').trim().toLowerCase();
 const E164_REGEX = /^\+[1-9]\d{6,14}$/;
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -117,7 +119,10 @@ if (admin.apps.length === 0) {
 }
 
 if (OWNER_PHONE && !E164_REGEX.test(OWNER_PHONE)) {
-  console.warn('OWNER_PHONE is not valid E.164 format (e.g. +918000951663). Owner generation stays disabled.');
+  console.warn('OWNER_PHONE is not valid E.164 format (e.g. +918000951663). Phone owner check disabled.');
+}
+if (!OWNER_PHONE && !OWNER_EMAIL) {
+  console.warn('Neither OWNER_PHONE nor OWNER_EMAIL is set. Owner generation stays disabled.');
 }
 
 const app = express();
@@ -175,8 +180,20 @@ async function requireAuth(req, res, next) {
     return res.status(401).json({ error: 'Invalid or expired token' });
   }
 }
-// Owner = Firebase-verified phone number matches OWNER_PHONE. Typing the number is never enough.
-const isOwner = (u) => Boolean(OWNER_PHONE && E164_REGEX.test(OWNER_PHONE) && u && u.phone_number === OWNER_PHONE);
+
+// Owner = a Firebase-verified identity matching OWNER_PHONE (real OTP)
+// or OWNER_EMAIL (verified email signed in through Google).
+const isOwner = (u) => {
+  if (!u) return false;
+  if (OWNER_PHONE && E164_REGEX.test(OWNER_PHONE) && u.phone_number === OWNER_PHONE) return true;
+  if (OWNER_EMAIL && typeof u.email === 'string' && u.email.toLowerCase() === OWNER_EMAIL && u.email_verified === true) {
+    const viaGoogle =
+      u.firebase?.sign_in_provider === 'google.com' ||
+      (Array.isArray(u.firebase?.identities?.['google.com']) && u.firebase.identities['google.com'].length > 0);
+    if (viaGoogle) return true;
+  }
+  return false;
+};
 
 app.get('/v1/me', requireAuth, (req, res) => {
   const owner = isOwner(req.user);

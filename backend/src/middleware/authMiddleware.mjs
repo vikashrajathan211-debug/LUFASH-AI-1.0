@@ -56,9 +56,36 @@ export function createFirebaseTokenVerifier({
     return {
       uid: user.localId,
       email: user.email || "",
+      emailVerified: Boolean(user.emailVerified),
       phoneNumber: user.phoneNumber || "",
+      signInProviders: Array.isArray(user.providerUserInfo)
+        ? user.providerUserInfo.map((p) => p?.providerId).filter(Boolean)
+        : [],
     };
   };
+}
+
+const E164_REGEX = /^\+[1-9]\d{6,14}$/;
+
+export function isOwnerUser(user, { ownerPhone = "", ownerEmail = "" } = {}) {
+  if (!user) return false;
+  const cleanPhone = String(ownerPhone || "").trim();
+  if (cleanPhone && E164_REGEX.test(cleanPhone) && user.phoneNumber === cleanPhone) {
+    return true;
+  }
+  const cleanEmail = String(ownerEmail || "").trim().toLowerCase();
+  if (
+    cleanEmail &&
+    typeof user.email === "string" &&
+    user.email.toLowerCase() === cleanEmail &&
+    user.emailVerified === true
+  ) {
+    const providers = Array.isArray(user.signInProviders) ? user.signInProviders : [];
+    if (providers.includes("google.com")) {
+      return true;
+    }
+  }
+  return false;
 }
 
 export async function authenticateRequest(req, { verifyToken, rateLimiter } = {}) {

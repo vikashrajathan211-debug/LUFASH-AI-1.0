@@ -141,7 +141,7 @@ export class HiggsfieldVideoAdapter {
       reference_images: dataUris,
       lens_mm: gpuPayload.cinemaMode && gpuPayload.lensMm ? Number(gpuPayload.lensMm) : undefined,
       cinematic: Boolean(gpuPayload.cinemaMode),
-      seed: gpuPayload.seed,
+      seed: Number.isInteger(gpuPayload.seed) ? gpuPayload.seed : undefined,
     };
 
     let res;

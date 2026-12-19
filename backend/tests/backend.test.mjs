@@ -460,6 +460,94 @@ test("Cinema Mode validates supported lens focal lengths and forwards settings t
   assert.equal(capturedPayload.characterLock, false);
 });
 
+test("Owner access allows verified Google OWNER_EMAIL or OWNER_PHONE and blocks unverified or non-Google users", async () => {
+  const ownerVerify = async (token) => {
+    if (token === "google-owner") {
+      return {
+        uid: "owner_g",
+        email: "owner@gmail.com",
+        emailVerified: true,
+        phoneNumber: "",
+        signInProviders: ["google.com"],
+      };
+    }
+    if (token === "password-same-email") {
+      return {
+        uid: "imposter_pw",
+        email: "owner@gmail.com",
+        emailVerified: true,
+        phoneNumber: "",
+        signInProviders: ["password"],
+      };
+    }
+    if (token === "unverified-google") {
+      return {
+        uid: "imposter_uv",
+        email: "owner@gmail.com",
+        emailVerified: false,
+        phoneNumber: "",
+        signInProviders: ["google.com"],
+      };
+    }
+    if (token === "phone-owner") {
+      return {
+        uid: "owner_p",
+        email: "",
+        emailVerified: false,
+        phoneNumber: "+918000951663",
+        signInProviders: ["phone"],
+      };
+    }
+    throw new Error("Invalid token");
+  };
+
+  const { handler } = createLufashBackendApp({
+    storageRoot: tempDir,
+    verifyToken: ownerVerify,
+    gpuAdapter: new GpuModelServerAdapter({ serverUrl: "" }),
+    ownerEmail: "owner@gmail.com",
+    ownerPhone: "+918000951663",
+  });
+
+  const meGoogle = await invokeHandler(handler, {
+    method: "GET",
+    url: "/api/v1/me",
+    headers: { authorization: "Bearer google-owner" },
+  });
+  assert.equal(meGoogle.statusCode, 200);
+  assert.equal(meGoogle.json.role, "owner");
+  assert.equal(meGoogle.json.canGenerate, true);
+
+  const mePhone = await invokeHandler(handler, {
+    method: "GET",
+    url: "/api/v1/me",
+    headers: { authorization: "Bearer phone-owner" },
+  });
+  assert.equal(mePhone.statusCode, 200);
+  assert.equal(mePhone.json.role, "owner");
+  assert.equal(mePhone.json.canGenerate, true);
+
+  const mePw = await invokeHandler(handler, {
+    method: "GET",
+    url: "/api/v1/me",
+    headers: { authorization: "Bearer password-same-email" },
+  });
+  assert.equal(mePw.json.role, "user");
+  assert.equal(mePw.json.canGenerate, false);
+
+  const blockedGen = await invokeHandler(handler, {
+    method: "POST",
+    url: "/api/v1/videos/generate",
+    headers: { authorization: "Bearer unverified-google" },
+    body: {
+      mode: "TEXT_TO_VIDEO",
+      originalPrompt: "Test shot",
+      model: "lufash_1_0",
+    },
+  });
+  assert.equal(blockedGen.statusCode, 403);
+});
+
 test("HiggsfieldVideoAdapter routes identity-locked modes to Soul and validates remote video URL", async () => {
   const { HiggsfieldVideoAdapter } = await import("../src/adapters/ProviderAdapters.mjs");
   const fakeMp4 = Buffer.concat([Buffer.from("ftypisom"), Buffer.alloc(1500, 0x22)]);

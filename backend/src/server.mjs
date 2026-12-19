@@ -20,6 +20,8 @@ export function createLufashBackendApp({
   gpuAdapter = createVideoProviderAdapter(),
   jobStore = new InMemoryJobStore(),
   emailOtpManager = new EmailOtpAuthManager(),
+  ownerPhone = process.env.OWNER_PHONE || "",
+  ownerEmail = process.env.OWNER_EMAIL || "",
 } = {}) {
   const rateLimiter = new SlidingWindowRateLimiter({
     maxRequests: Number(process.env.RATE_LIMIT_MAX_PER_MIN || 20),
@@ -49,6 +51,8 @@ export function createLufashBackendApp({
     jobQueueManager,
     videoOutputManager,
     modelAdapter,
+    ownerPhone,
+    ownerEmail,
   });
 
   return {
