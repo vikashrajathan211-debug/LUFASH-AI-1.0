@@ -3,48 +3,52 @@ package com.example.ui.theme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
-import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.unit.dp
 
-private val StudioDarkColorScheme = darkColorScheme(
-    primary = GoldPrimary,
-    onPrimary = StudioBlack,
-    primaryContainer = GoldContainer,
-    onPrimaryContainer = OnGoldContainer,
-    secondary = GoldBright,
-    onSecondary = StudioBlack,
-    secondaryContainer = StudioPanelElevated,
-    onSecondaryContainer = TextPrimary,
-    tertiary = GoldBright,
-    onTertiary = StudioBlack,
-    tertiaryContainer = GoldContainer,
-    onTertiaryContainer = OnGoldContainer,
-    background = StudioBlack,
+private val StudioLightGlassColorScheme = lightColorScheme(
+    primary = AccentViolet,
+    onPrimary = TextOnGradient,
+    primaryContainer = AccentContainer,
+    onPrimaryContainer = OnAccentContainer,
+    secondary = AccentBlue,
+    onSecondary = TextOnGradient,
+    secondaryContainer = GlassMistSky,
+    onSecondaryContainer = AccentIndigoDeep,
+    tertiary = AccentPink,
+    onTertiary = TextOnGradient,
+    tertiaryContainer = GlassMistRose,
+    onTertiaryContainer = ColorTokens.RoseInk,
+    background = GlassPearlBase,
     onBackground = TextPrimary,
-    surface = StudioCharcoal,
+    surface = GlassSurfaceStrong,
     onSurface = TextPrimary,
-    surfaceVariant = StudioPanel,
+    surfaceVariant = GlassSurface,
     onSurfaceVariant = TextSecondary,
-    surfaceContainerLowest = StudioBlack,
-    surfaceContainerLow = StudioCharcoal,
-    surfaceContainer = StudioPanel,
-    surfaceContainerHigh = StudioPanelElevated,
-    surfaceContainerHighest = StudioBorder,
-    outline = StudioBorder,
-    outlineVariant = StudioBorderSubtle,
+    surfaceContainerLowest = GlassPureWhite,
+    surfaceContainerLow = GlassPearlCool,
+    surfaceContainer = GlassSurfaceStrong,
+    surfaceContainerHigh = GlassMistLavender,
+    surfaceContainerHighest = GlassBorderCool,
+    outline = GlassBorderCool,
+    outlineVariant = GlassBorderSubtle,
     error = StatusError,
-    onError = StudioBlack,
+    onError = TextOnGradient,
     errorContainer = StatusErrorContainer,
     onErrorContainer = StatusError
 )
 
+private object ColorTokens {
+    val RoseInk = androidx.compose.ui.graphics.Color(0xFF701A5C)
+}
+
 val StudioShapes = Shapes(
-    extraSmall = RoundedCornerShape(8.dp),
-    small = RoundedCornerShape(12.dp),
-    medium = RoundedCornerShape(16.dp),
-    large = RoundedCornerShape(20.dp),
-    extraLarge = RoundedCornerShape(26.dp)
+    extraSmall = RoundedCornerShape(10.dp),
+    small = RoundedCornerShape(14.dp),
+    medium = RoundedCornerShape(18.dp),
+    large = RoundedCornerShape(24.dp),
+    extraLarge = RoundedCornerShape(28.dp)
 )
 
 @Composable
@@ -52,7 +56,7 @@ fun MyApplicationTheme(
     content: @Composable () -> Unit
 ) {
     MaterialTheme(
-        colorScheme = StudioDarkColorScheme,
+        colorScheme = StudioLightGlassColorScheme,
         typography = StudioTypography,
         shapes = StudioShapes,
         content = content

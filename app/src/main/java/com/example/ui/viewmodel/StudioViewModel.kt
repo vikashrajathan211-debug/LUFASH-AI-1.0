@@ -15,7 +15,10 @@ import com.example.data.ai.LufashPrivateVideoEngine
 import com.example.data.ai.PromptDirectorRepository
 import com.example.data.ai.VideoEngineRegistry
 import com.example.data.backend.JobQueueManager
+import com.example.data.model.CinemaCameraGear
+import com.example.data.model.CinemaGearCatalog
 import com.example.data.model.CinemaLens
+import com.example.data.model.CinemaLensGear
 import com.example.data.model.GenerationMode
 import com.example.data.model.JobStatus
 import com.example.data.model.ModeDraftState
@@ -62,6 +65,9 @@ data class StudioWorkspaceState(
     val availableEngines: List<EngineInfo> = emptyList(),
     val cinemaMode: Boolean = false,
     val cinemaLens: CinemaLens = CinemaLens.MM_35,
+    val selectedLensGearId: String = CinemaGearCatalog.LENSES.first().id,
+    val selectedLensFocalMm: Int = CinemaGearCatalog.LENSES.first().primaryFocalMm,
+    val selectedCameraGearId: String = CinemaGearCatalog.CAMERAS.first().id,
     val cinemaModeAutoSuggested: Boolean = false
 ) {
     private val currentDraft: ModeDraftState
@@ -235,7 +241,35 @@ class StudioViewModel(
     }
 
     fun selectCinemaLens(lens: CinemaLens) {
-        _workspace.update { it.copy(cinemaLens = lens) }
+        val mmInt = lens.mm.toIntOrNull() ?: 35
+        _workspace.update { current ->
+            val currentGear = CinemaGearCatalog.findLens(current.selectedLensGearId)
+            val updatedFocal = if (currentGear != null && mmInt in currentGear.availableFocalLengthsMm) {
+                mmInt
+            } else {
+                current.selectedLensFocalMm
+            }
+            current.copy(
+                cinemaLens = lens,
+                selectedLensFocalMm = updatedFocal
+            )
+        }
+    }
+
+    fun selectLensGear(gear: CinemaLensGear, focalMm: Int = gear.primaryFocalMm) {
+        val safeFocal = if (focalMm in gear.availableFocalLengthsMm) focalMm else gear.primaryFocalMm
+        val mappedLens = gear.toClosestCinemaLens(safeFocal)
+        _workspace.update {
+            it.copy(
+                selectedLensGearId = gear.id,
+                selectedLensFocalMm = safeFocal,
+                cinemaLens = mappedLens
+            )
+        }
+    }
+
+    fun selectCameraGear(camera: CinemaCameraGear) {
+        _workspace.update { it.copy(selectedCameraGearId = camera.id) }
     }
 
     fun updateTitle(value: String) {

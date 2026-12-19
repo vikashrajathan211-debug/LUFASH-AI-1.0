@@ -6,6 +6,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -36,7 +37,6 @@ import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material.icons.outlined.Visibility
-import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -52,6 +52,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -64,23 +65,33 @@ import com.example.data.ai.EngineInfo
 import com.example.data.model.JobStatus
 import com.example.data.model.SessionMode
 import com.example.data.model.VideoGenerationJob
+import com.example.ui.components.GlassBrushes
+import com.example.ui.components.GlassCard
+import com.example.ui.components.GlassEntrance
+import com.example.ui.components.GlassGradientButton
+import com.example.ui.components.GlassIconBadge
 import com.example.ui.permissions.AppPermissionHelper
 import com.example.ui.permissions.PermissionAccessState
 import com.example.ui.permissions.PermissionRationaleDialog
 import com.example.ui.permissions.PermissionSettingsDialog
-import com.example.ui.theme.AmberRim
+import com.example.ui.theme.AccentBlue
+import com.example.ui.theme.AccentContainer
+import com.example.ui.theme.AccentIndigoAdmin
+import com.example.ui.theme.AccentLavender
+import com.example.ui.theme.AccentPink
+import com.example.ui.theme.AccentViolet
+import com.example.ui.theme.GlassBorderCool
+import com.example.ui.theme.GlassMistRose
+import com.example.ui.theme.GlassPureWhite
 import com.example.ui.theme.StatusError
+import com.example.ui.theme.StatusErrorContainer
 import com.example.ui.theme.StatusSuccess
-import com.example.ui.theme.StudioBlack
-import com.example.ui.theme.StudioBorder
-import com.example.ui.theme.StudioCharcoal
-import com.example.ui.theme.StudioPanel
-import com.example.ui.theme.StudioPanelElevated
+import com.example.ui.theme.StatusSuccessContainer
+import com.example.ui.theme.StatusWarning
+import com.example.ui.theme.StatusWarningContainer
+import com.example.ui.theme.TextOnGradient
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
-import com.example.ui.theme.VioletBright
-import com.example.ui.theme.VioletContainer
-import com.example.ui.theme.VioletPrimary
 
 @Composable
 fun ProfileSettingsScreen(
@@ -159,27 +170,33 @@ fun ProfileSettingsScreen(
         )
     }
 
+    val isAdminSession = (sessionMode as? SessionMode.Authenticated)?.isAdmin == true
+
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
             .windowInsetsPadding(WindowInsets.safeDrawing),
-        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(18.dp)
+        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 IconButton(
                     onClick = onBack,
                     modifier = Modifier.testTag("profile_back_button")
                 ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                    GlassIconBadge(
+                        icon = Icons.AutoMirrored.Filled.ArrowBack,
                         contentDescription = "Back to Studio",
-                        tint = TextPrimary
+                        containerSize = 38.dp,
+                        iconSize = 20.dp,
+                        tint = TextPrimary,
+                        gradient = GlassBrushes.cardSheen,
+                        shape = CircleShape
                     )
                 }
                 Text(
@@ -192,185 +209,230 @@ fun ProfileSettingsScreen(
 
         // Account Card
         item {
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(22.dp),
-                color = StudioCharcoal,
-                border = BorderStroke(
-                    1.dp,
-                    if (sessionMode is SessionMode.Guest) AmberRim.copy(alpha = 0.45f) else StudioBorder
-                )
-            ) {
-                Column(
-                    modifier = Modifier.padding(20.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp)
+            GlassEntrance {
+                GlassCard(
+                    shape = RoundedCornerShape(24.dp),
+                    backgroundBrush = if (isAdminSession) GlassBrushes.adminCardSheen else GlassBrushes.cardSheen,
+                    borderBrush = when {
+                        isAdminSession -> GlassBrushes.adminBorder
+                        sessionMode is SessionMode.Guest -> Brush.linearGradient(
+                            listOf(GlassPureWhite, AccentPink.copy(alpha = 0.36f), AccentLavender.copy(alpha = 0.25f))
+                        )
+                        else -> GlassBrushes.specularBorder
+                    },
+                    contentPadding = PaddingValues(20.dp)
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(14.dp)
-                    ) {
-                        when (sessionMode) {
-                            is SessionMode.Authenticated -> {
-                                if (!sessionMode.photoUrl.isNullOrBlank()) {
-                                    AsyncImage(
-                                        model = sessionMode.photoUrl,
-                                        contentDescription = "User avatar",
-                                        modifier = Modifier
-                                            .size(56.dp)
-                                            .clip(CircleShape),
-                                        contentScale = ContentScale.Crop
-                                    )
-                                } else {
-                                    Surface(
-                                        shape = CircleShape,
-                                        color = VioletContainer,
-                                        modifier = Modifier.size(56.dp)
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            Icon(
-                                                imageVector = Icons.Filled.AccountCircle,
-                                                contentDescription = null,
-                                                tint = VioletBright,
-                                                modifier = Modifier.size(32.dp)
-                                            )
-                                        }
-                                    }
-                                }
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = sessionMode.displayName.ifBlank {
-                                            sessionMode.email.ifBlank {
-                                                sessionMode.phoneNumber.ifBlank { "Lufash Creator" }
-                                            }
-                                        },
-                                        style = MaterialTheme.typography.titleLarge,
-                                        color = TextPrimary
-                                    )
-                                    Text(
-                                        text = listOf(sessionMode.email, sessionMode.phoneNumber)
-                                            .filter { it.isNotBlank() }
-                                            .joinToString(" · ")
-                                            .ifBlank { "Verified Account" },
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = TextSecondary
-                                    )
-                                }
-                            }
-
-                            else -> {
-                                Surface(
-                                    shape = CircleShape,
-                                    color = AmberRim.copy(alpha = 0.16f),
-                                    modifier = Modifier.size(56.dp)
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            imageVector = Icons.Outlined.Visibility,
-                                            contentDescription = "Guest Account",
-                                            tint = AmberRim,
-                                            modifier = Modifier.size(28.dp)
+                    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            when (sessionMode) {
+                                is SessionMode.Authenticated -> {
+                                    if (!sessionMode.photoUrl.isNullOrBlank()) {
+                                        AsyncImage(
+                                            model = sessionMode.photoUrl,
+                                            contentDescription = "User avatar",
+                                            modifier = Modifier
+                                                .size(58.dp)
+                                                .clip(CircleShape)
+                                                .border(2.dp, GlassBrushes.secondaryAccent, CircleShape),
+                                            contentScale = ContentScale.Crop
+                                        )
+                                    } else {
+                                        GlassIconBadge(
+                                            icon = if (sessionMode.isAdmin) Icons.Filled.Shield else Icons.Filled.AccountCircle,
+                                            contentDescription = null,
+                                            containerSize = 58.dp,
+                                            iconSize = 30.dp,
+                                            tint = if (sessionMode.isAdmin) AccentIndigoAdmin else AccentViolet,
+                                            gradient = GlassBrushes.iconSoftBlueViolet,
+                                            shape = CircleShape
                                         )
                                     }
-                                }
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Text(
-                                            text = "Guest",
-                                            style = MaterialTheme.typography.titleLarge,
-                                            color = TextPrimary
-                                        )
-                                        Surface(
-                                            shape = RoundedCornerShape(6.dp),
-                                            color = AmberRim.copy(alpha = 0.14f)
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                                         ) {
                                             Text(
-                                                text = "PREVIEW ONLY",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = AmberRim,
-                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                text = sessionMode.adminName.ifBlank {
+                                                    sessionMode.displayName.ifBlank {
+                                                        sessionMode.email.ifBlank {
+                                                            sessionMode.phoneNumber.ifBlank { "Lufash Creator" }
+                                                        }
+                                                    }
+                                                },
+                                                style = MaterialTheme.typography.titleLarge,
+                                                color = TextPrimary
                                             )
+                                            if (sessionMode.isAdmin) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .clip(RoundedCornerShape(8.dp))
+                                                        .background(GlassBrushes.adminAction)
+                                                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                                                        .testTag("profile_admin_badge")
+                                                ) {
+                                                    Text(
+                                                        text = "ADMIN",
+                                                        style = MaterialTheme.typography.labelSmall.copy(
+                                                            fontWeight = FontWeight.Bold
+                                                        ),
+                                                        color = TextOnGradient
+                                                    )
+                                                }
+                                            }
                                         }
+                                        Text(
+                                            text = if (sessionMode.isAdmin) {
+                                                listOf("Administrator Session", sessionMode.email)
+                                                    .filter { it.isNotBlank() }
+                                                    .joinToString(" · ")
+                                            } else {
+                                                listOf(sessionMode.email, sessionMode.phoneNumber)
+                                                    .filter { it.isNotBlank() }
+                                                    .joinToString(" · ")
+                                                    .ifBlank { "Verified Account" }
+                                            },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = TextSecondary
+                                        )
                                     }
-                                    Text(
-                                        text = "Sign in with Google to save creations and run cloud video generation.",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = TextSecondary
+                                }
+
+                                else -> {
+                                    GlassIconBadge(
+                                        icon = Icons.Outlined.Visibility,
+                                        contentDescription = "Guest Account",
+                                        containerSize = 58.dp,
+                                        iconSize = 28.dp,
+                                        tint = AccentPink,
+                                        gradient = GlassBrushes.iconSoftVioletPink,
+                                        shape = CircleShape
                                     )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Text(
+                                                text = "Guest",
+                                                style = MaterialTheme.typography.titleLarge,
+                                                color = TextPrimary
+                                            )
+                                            Surface(
+                                                shape = RoundedCornerShape(8.dp),
+                                                color = GlassMistRose,
+                                                border = BorderStroke(1.dp, AccentPink.copy(alpha = 0.30f))
+                                            ) {
+                                                Text(
+                                                    text = "PREVIEW ONLY",
+                                                    style = MaterialTheme.typography.labelSmall.copy(
+                                                        fontWeight = FontWeight.Bold
+                                                    ),
+                                                    color = AccentPink,
+                                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                                )
+                                            }
+                                        }
+                                        Text(
+                                            text = "Sign in with Google to save creations and run cloud video generation.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = TextSecondary
+                                        )
+                                    }
                                 }
                             }
                         }
-                    }
 
-                    if (sessionMode is SessionMode.Guest) {
-                        Button(
-                            onClick = onSignInClick,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(50.dp)
-                                .testTag("profile_signin_button"),
-                            shape = RoundedCornerShape(14.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = VioletPrimary,
-                                contentColor = StudioBlack
-                            )
-                        ) {
-                            Icon(Icons.Filled.AccountCircle, contentDescription = null)
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = "Continue with Google",
-                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
-                            )
-                        }
-                        OutlinedButton(
-                            onClick = onSignOutClick,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(48.dp)
-                                .testTag("profile_exit_guest_button"),
-                            shape = RoundedCornerShape(14.dp),
-                            border = BorderStroke(1.dp, StudioBorder)
-                        ) {
-                            Text("Return to Login Screen", color = TextSecondary)
-                        }
-                    } else if (sessionMode is SessionMode.Authenticated) {
-                        if (sessionMode.phoneNumber.isBlank()) {
+                        if (sessionMode is SessionMode.Guest) {
+                            GlassGradientButton(
+                                onClick = onSignInClick,
+                                height = 52.dp,
+                                shape = RoundedCornerShape(16.dp),
+                                showEdgeLight = true,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("profile_signin_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.AccountCircle,
+                                    contentDescription = null,
+                                    tint = TextOnGradient,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "Continue with Google",
+                                    color = TextOnGradient,
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                                )
+                            }
                             OutlinedButton(
-                                onClick = onLinkPhoneClick,
+                                onClick = onSignOutClick,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(48.dp)
-                                    .testTag("profile_link_phone_button"),
+                                    .testTag("profile_exit_guest_button"),
                                 shape = RoundedCornerShape(14.dp),
-                                border = BorderStroke(1.dp, VioletPrimary.copy(alpha = 0.5f))
+                                border = BorderStroke(1.dp, GlassBorderCool),
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    containerColor = GlassPureWhite.copy(alpha = 0.72f),
+                                    contentColor = TextSecondary
+                                )
+                            ) {
+                                Text("Return to Login Screen", color = TextSecondary)
+                            }
+                        } else if (sessionMode is SessionMode.Authenticated) {
+                            if (sessionMode.phoneNumber.isBlank()) {
+                                OutlinedButton(
+                                    onClick = onLinkPhoneClick,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .testTag("profile_link_phone_button"),
+                                    shape = RoundedCornerShape(14.dp),
+                                    border = BorderStroke(1.dp, AccentViolet.copy(alpha = 0.42f)),
+                                    colors = ButtonDefaults.outlinedButtonColors(
+                                        containerColor = GlassPureWhite.copy(alpha = 0.78f),
+                                        contentColor = AccentViolet
+                                    )
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.PhoneAndroid,
+                                        contentDescription = null,
+                                        tint = AccentViolet
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text("Link Mobile Number", color = AccentViolet, fontWeight = FontWeight.SemiBold)
+                                }
+                            }
+                            OutlinedButton(
+                                onClick = onSignOutClick,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(50.dp)
+                                    .testTag("profile_logout_button"),
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(1.dp, StatusError.copy(alpha = 0.40f)),
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    containerColor = StatusErrorContainer.copy(alpha = 0.72f),
+                                    contentColor = StatusError
+                                )
                             ) {
                                 Icon(
-                                    imageVector = Icons.Filled.PhoneAndroid,
+                                    imageVector = Icons.AutoMirrored.Filled.Logout,
                                     contentDescription = null,
-                                    tint = VioletBright
+                                    tint = StatusError
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
-                                Text("Link Mobile Number", color = VioletBright)
+                                Text(
+                                    text = if (sessionMode.isAdmin) "Sign Out & Revoke Admin Session" else "Sign Out",
+                                    color = StatusError,
+                                    fontWeight = FontWeight.SemiBold
+                                )
                             }
-                        }
-                        OutlinedButton(
-                            onClick = onSignOutClick,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(50.dp)
-                                .testTag("profile_logout_button"),
-                            shape = RoundedCornerShape(14.dp),
-                            border = BorderStroke(1.dp, StatusError.copy(alpha = 0.5f))
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.Logout,
-                                contentDescription = null,
-                                tint = StatusError
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("Sign Out", color = StatusError)
                         }
                     }
                 }
@@ -379,118 +441,126 @@ fun ProfileSettingsScreen(
 
         // Hybrid Brain & Modular Engine Architecture Card
         item {
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(20.dp),
-                color = StudioCharcoal,
-                border = BorderStroke(1.dp, StudioBorder)
-            ) {
-                Column(
-                    modifier = Modifier.padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+            GlassEntrance(delayMillis = 40) {
+                GlassCard(
+                    shape = RoundedCornerShape(22.dp),
+                    contentPadding = PaddingValues(18.dp)
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Hub,
-                            contentDescription = null,
-                            tint = VioletBright,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Text(
-                            text = "Modular Backend Architecture",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = TextPrimary
-                        )
-                    }
-
-                    Text(
-                        text = "Hybrid Brain Orchestrator routes Prompt & Vision Intelligence through Firebase AI Logic, dispatches video renders via the modular AI Model Router, and validates outputs before Firestore storage.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = TextSecondary
-                    )
-
-                    engines.forEach { engine ->
-                        val isSelected = engine.id == selectedEngineId
-                        Surface(
-                            onClick = { onSelectEngine(engine.id) },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("engine_option_${engine.id}"),
-                            shape = RoundedCornerShape(14.dp),
-                            color = if (isSelected) VioletContainer else StudioPanelElevated,
-                            border = BorderStroke(
-                                width = 1.dp,
-                                color = if (isSelected) VioletPrimary else StudioBorder
-                            )
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Row(
-                                modifier = Modifier.padding(12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Icon(
-                                    imageVector = if (engine.isConfigured) {
-                                        Icons.Filled.CheckCircle
-                                    } else {
-                                        Icons.Filled.WarningAmber
-                                    },
-                                    contentDescription = null,
-                                    tint = if (engine.isConfigured) StatusSuccess else AmberRim,
-                                    modifier = Modifier.size(18.dp)
+                            GlassIconBadge(
+                                icon = Icons.Filled.Hub,
+                                contentDescription = null,
+                                containerSize = 36.dp,
+                                iconSize = 18.dp,
+                                tint = AccentBlue,
+                                gradient = GlassBrushes.iconSoftCyanBlue
+                            )
+                            Text(
+                                text = "Modular Backend Architecture",
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = TextPrimary
+                            )
+                        }
+
+                        Text(
+                            text = "Hybrid Brain Orchestrator routes Prompt & Vision Intelligence through Firebase AI Logic, dispatches video renders via the modular AI Model Router, and validates outputs before Firestore storage.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary
+                        )
+
+                        engines.forEach { engine ->
+                            val isSelected = engine.id == selectedEngineId
+                            Surface(
+                                onClick = { onSelectEngine(engine.id) },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("engine_option_${engine.id}"),
+                                shape = RoundedCornerShape(14.dp),
+                                color = if (isSelected) AccentContainer.copy(alpha = 0.78f) else GlassPureWhite.copy(alpha = 0.74f),
+                                shadowElevation = if (isSelected) 6.dp else 1.dp,
+                                border = BorderStroke(
+                                    width = if (isSelected) 1.5.dp else 1.dp,
+                                    brush = if (isSelected) GlassBrushes.activeCrystalBorder else Brush.linearGradient(
+                                        listOf(GlassPureWhite, GlassBorderCool)
+                                    )
                                 )
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = engine.displayName,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        color = if (isSelected) VioletBright else TextPrimary
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (engine.isConfigured) {
+                                            Icons.Filled.CheckCircle
+                                        } else {
+                                            Icons.Filled.WarningAmber
+                                        },
+                                        contentDescription = null,
+                                        tint = if (engine.isConfigured) StatusSuccess else StatusWarning,
+                                        modifier = Modifier.size(19.dp)
                                     )
-                                    Text(
-                                        text = engine.description,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = TextSecondary
-                                    )
-                                }
-                                if (isSelected) {
-                                    Surface(
-                                        shape = RoundedCornerShape(6.dp),
-                                        color = VioletPrimary.copy(alpha = 0.2f)
-                                    ) {
+                                    Column(modifier = Modifier.weight(1f)) {
                                         Text(
-                                            text = "ACTIVE",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = VioletBright,
-                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                            text = engine.displayName,
+                                            style = MaterialTheme.typography.titleSmall.copy(
+                                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                                            ),
+                                            color = if (isSelected) AccentViolet else TextPrimary
                                         )
+                                        Text(
+                                            text = engine.description,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = TextSecondary
+                                        )
+                                    }
+                                    if (isSelected) {
+                                        Surface(
+                                            shape = RoundedCornerShape(8.dp),
+                                            color = GlassPureWhite.copy(alpha = 0.90f),
+                                            border = BorderStroke(1.dp, AccentViolet.copy(alpha = 0.28f))
+                                        ) {
+                                            Text(
+                                                text = "ACTIVE",
+                                                style = MaterialTheme.typography.labelSmall.copy(
+                                                    fontWeight = FontWeight.Bold
+                                                ),
+                                                color = AccentViolet,
+                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                            )
+                                        }
                                     }
                                 }
                             }
                         }
-                    }
 
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp),
-                        color = StudioPanel
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp),
+                            color = GlassPureWhite.copy(alpha = 0.72f),
+                            border = BorderStroke(1.dp, GlassBorderCool)
                         ) {
-                            Icon(
-                                imageVector = Icons.Filled.AutoAwesome,
-                                contentDescription = null,
-                                tint = VioletBright,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Text(
-                                text = "Connect VIDEO_BACKEND_URL to link your private Lufash 1.0 video generation backend.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = TextSecondary
-                            )
+                            Row(
+                                modifier = Modifier.padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.AutoAwesome,
+                                    contentDescription = null,
+                                    tint = AccentViolet,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = "Connect VIDEO_BACKEND_URL to link your private Lufash 1.0 video generation backend.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = TextSecondary
+                                )
+                            }
                         }
                     }
                 }
@@ -499,100 +569,105 @@ fun ProfileSettingsScreen(
 
         // App Permissions & Privacy Card
         item {
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(20.dp),
-                color = StudioCharcoal,
-                border = BorderStroke(1.dp, StudioBorder)
-            ) {
-                Column(
-                    modifier = Modifier.padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+            GlassEntrance(delayMillis = 70) {
+                GlassCard(
+                    shape = RoundedCornerShape(22.dp),
+                    contentPadding = PaddingValues(18.dp)
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Shield,
-                            contentDescription = null,
-                            tint = VioletBright,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Text(
-                            text = "App Permissions & Alerts",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = TextPrimary
-                        )
-                    }
-
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(14.dp),
-                        color = StudioPanelElevated
-                    ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Row(
-                            modifier = Modifier.padding(12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Render Notifications",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = TextPrimary
-                                )
-                                val statusText = when (notifState) {
-                                    PermissionAccessState.GRANTED -> "Allowed · Alerts enabled for finished renders"
-                                    PermissionAccessState.PERMANENTLY_DENIED -> "Blocked in Android Settings"
-                                    else -> "Not enabled · Optional render completion alerts"
-                                }
-                                Text(
-                                    text = statusText,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = TextSecondary
-                                )
-                            }
-                            if (notifState != PermissionAccessState.GRANTED) {
-                                OutlinedButton(
-                                    onClick = {
-                                        if (notifState == PermissionAccessState.PERMANENTLY_DENIED) {
-                                            showNotifSettings = true
-                                        } else {
-                                            showNotifRationale = true
-                                        }
-                                    },
-                                    shape = RoundedCornerShape(10.dp),
-                                    border = BorderStroke(1.dp, VioletPrimary.copy(alpha = 0.55f)),
-                                    modifier = Modifier
-                                        .height(48.dp)
-                                        .testTag("profile_notification_permission_button")
-                                ) {
+                            GlassIconBadge(
+                                icon = Icons.Filled.Shield,
+                                contentDescription = null,
+                                containerSize = 36.dp,
+                                iconSize = 18.dp,
+                                tint = AccentViolet,
+                                gradient = GlassBrushes.iconSoftVioletPink
+                            )
+                            Text(
+                                text = "App Permissions & Alerts",
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = TextPrimary
+                            )
+                        }
+
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(14.dp),
+                            color = GlassPureWhite.copy(alpha = 0.74f),
+                            border = BorderStroke(1.dp, GlassBorderCool)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = if (notifState == PermissionAccessState.PERMANENTLY_DENIED) {
-                                            "Settings"
-                                        } else {
-                                            "Allow"
-                                        },
-                                        color = VioletBright
+                                        text = "Render Notifications",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = TextPrimary
+                                    )
+                                    val statusText = when (notifState) {
+                                        PermissionAccessState.GRANTED -> "Allowed · Alerts enabled for finished renders"
+                                        PermissionAccessState.PERMANENTLY_DENIED -> "Blocked in Android Settings"
+                                        else -> "Not enabled · Optional render completion alerts"
+                                    }
+                                    Text(
+                                        text = statusText,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = TextSecondary
                                     )
                                 }
-                            } else {
-                                Icon(
-                                    imageVector = Icons.Filled.CheckCircle,
-                                    contentDescription = "Notifications enabled",
-                                    tint = StatusSuccess,
-                                    modifier = Modifier.size(20.dp)
-                                )
+                                if (notifState != PermissionAccessState.GRANTED) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            if (notifState == PermissionAccessState.PERMANENTLY_DENIED) {
+                                                showNotifSettings = true
+                                            } else {
+                                                showNotifRationale = true
+                                            }
+                                        },
+                                        shape = RoundedCornerShape(12.dp),
+                                        border = BorderStroke(1.dp, AccentViolet.copy(alpha = 0.45f)),
+                                        colors = ButtonDefaults.outlinedButtonColors(
+                                            containerColor = GlassPureWhite.copy(alpha = 0.90f),
+                                            contentColor = AccentViolet
+                                        ),
+                                        modifier = Modifier
+                                            .height(48.dp)
+                                            .testTag("profile_notification_permission_button")
+                                    ) {
+                                        Text(
+                                            text = if (notifState == PermissionAccessState.PERMANENTLY_DENIED) {
+                                                "Settings"
+                                            } else {
+                                                "Allow"
+                                            },
+                                            color = AccentViolet,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Filled.CheckCircle,
+                                        contentDescription = "Notifications enabled",
+                                        tint = StatusSuccess,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
                             }
                         }
-                    }
 
-                    Text(
-                        text = "Image uploads use the zero-permission Android Photo Picker; Lufash AI does not request camera, microphone, contacts, SMS, or location access.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = TextSecondary
-                    )
+                        Text(
+                            text = "Image selection uses the zero-permission Android Photo Picker. Camera, microphone, SMS, contacts, and location are not requested because Lufash AI does not record media directly, and Admin Login never grants device permissions.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary
+                        )
+                    }
                 }
             }
         }
@@ -600,56 +675,68 @@ fun ProfileSettingsScreen(
         // Recent Generation Jobs Status (Authenticated users)
         if (sessionMode is SessionMode.Authenticated && recentJobs.isNotEmpty()) {
             item {
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(20.dp),
-                    color = StudioCharcoal,
-                    border = BorderStroke(1.dp, StudioBorder)
-                ) {
-                    Column(
-                        modifier = Modifier.padding(18.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                GlassEntrance(delayMillis = 100) {
+                    GlassCard(
+                        shape = RoundedCornerShape(22.dp),
+                        contentPadding = PaddingValues(18.dp)
                     ) {
-                        Text(
-                            text = "Recent Render Jobs",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = TextPrimary
-                        )
-                        recentJobs.take(5).forEach { job ->
-                            val status = JobStatus.safeValueOf(job.status)
-                            val badgeColor = when (status) {
-                                JobStatus.COMPLETED -> StatusSuccess
-                                JobStatus.FAILED -> StatusError
-                                JobStatus.PROCESSING -> VioletBright
-                                JobStatus.WAITING, JobStatus.QUEUED -> AmberRim
-                            }
-                            Surface(
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(12.dp),
-                                color = StudioPanelElevated
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(12.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text(
+                                text = "Recent Render Jobs",
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = TextPrimary
+                            )
+                            recentJobs.take(5).forEach { job ->
+                                val status = JobStatus.safeValueOf(job.status)
+                                val (badgeBg, badgeColor) = when (status) {
+                                    JobStatus.COMPLETED -> StatusSuccessContainer to StatusSuccess
+                                    JobStatus.FAILED -> StatusErrorContainer to StatusError
+                                    JobStatus.PROCESSING -> AccentContainer to AccentViolet
+                                    JobStatus.WAITING, JobStatus.QUEUED -> StatusWarningContainer to StatusWarning
+                                }
+                                Surface(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = GlassPureWhite.copy(alpha = 0.74f),
+                                    border = BorderStroke(1.dp, GlassBorderCool)
                                 ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = job.prompt.take(45),
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = TextPrimary
-                                        )
-                                        Text(
-                                            text = "${job.engineName} · ${job.durationSeconds}s · ${job.resolution}",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = TextSecondary
-                                        )
+                                    Row(
+                                        modifier = Modifier.padding(12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Column(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .padding(end = 10.dp)
+                                        ) {
+                                            Text(
+                                                text = job.prompt.take(45),
+                                                style = MaterialTheme.typography.bodySmall.copy(
+                                                    fontWeight = FontWeight.Medium
+                                                ),
+                                                color = TextPrimary
+                                            )
+                                            Text(
+                                                text = "${job.engineName} · ${job.durationSeconds}s · ${job.resolution}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = TextSecondary
+                                            )
+                                        }
+                                        Surface(
+                                            shape = RoundedCornerShape(8.dp),
+                                            color = badgeBg
+                                        ) {
+                                            Text(
+                                                text = status.displayLabel.uppercase(),
+                                                style = MaterialTheme.typography.labelSmall.copy(
+                                                    fontWeight = FontWeight.Bold
+                                                ),
+                                                color = badgeColor,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                            )
+                                        }
                                     }
-                                    Text(
-                                        text = status.displayLabel.uppercase(),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = badgeColor
-                                    )
                                 }
                             }
                         }

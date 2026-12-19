@@ -5,36 +5,52 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CameraAlt
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -45,14 +61,21 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.model.CinemaCameraGear
+import com.example.data.model.CinemaGearCatalog
 import com.example.data.model.CinemaLens
-import com.example.ui.theme.GoldBright
-import com.example.ui.theme.GoldContainer
-import com.example.ui.theme.GoldPrimary
-import com.example.ui.theme.StudioBlack
-import com.example.ui.theme.StudioBorder
-import com.example.ui.theme.StudioCharcoal
-import com.example.ui.theme.StudioPanel
+import com.example.data.model.CinemaLensGear
+import com.example.ui.theme.AccentBlue
+import com.example.ui.theme.AccentLavender
+import com.example.ui.theme.AccentPink
+import com.example.ui.theme.AccentViolet
+import com.example.ui.theme.CrystalInnerShadow
+import com.example.ui.theme.CrystalShadowCausticViolet
+import com.example.ui.theme.CrystalShadowDeep
+import com.example.ui.theme.CrystalTopHighlight
+import com.example.ui.theme.GlassBorder
+import com.example.ui.theme.GlassBorderCool
+import com.example.ui.theme.GlassPureWhite
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
@@ -67,43 +90,48 @@ fun CinemaModeCard(
     isCharacterMode: Boolean,
     onToggle: (Boolean) -> Unit,
     onSelectLens: (CinemaLens) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    selectedLensGearId: String = CinemaGearCatalog.LENSES.first().id,
+    selectedLensFocalMm: Int = CinemaGearCatalog.LENSES.first().primaryFocalMm,
+    selectedCameraGearId: String = CinemaGearCatalog.CAMERAS.first().id,
+    onSelectLensGear: (CinemaLensGear, Int) -> Unit = { _, _ -> },
+    onSelectCameraGear: (CinemaCameraGear) -> Unit = {}
 ) {
-    Surface(
+    GlassCard(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(14.dp),
-        color = StudioCharcoal,
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (enabled) GoldPrimary.copy(alpha = 0.65f) else StudioBorder
-        )
+        shape = RoundedCornerShape(22.dp),
+        selected = enabled,
+        showEdgeLight = enabled,
+        borderBrush = if (enabled) GlassBrushes.activeCrystalBorder else GlassBrushes.specularBorder,
+        borderWidth = if (enabled) 1.35.dp else 1.15.dp,
+        elevation = 12.dp,
+        contentPadding = PaddingValues(16.dp)
     ) {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Icon(
-                    imageVector = Icons.Filled.CameraAlt,
+                GlassIconBadge(
+                    icon = Icons.Filled.CameraAlt,
                     contentDescription = null,
-                    tint = if (enabled) GoldBright else TextMuted,
-                    modifier = Modifier.size(20.dp)
+                    tint = if (enabled) AccentViolet else TextMuted,
+                    gradient = if (enabled) GlassBrushes.iconSoftBlueViolet else Brush.linearGradient(
+                        listOf(GlassPureWhite.copy(alpha = 0.85f), GlassPureWhite.copy(alpha = 0.60f))
+                    )
                 )
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "Cinema Mode",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = if (enabled) GoldBright else TextPrimary
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = if (enabled) AccentViolet else TextPrimary
                     )
                     Text(
                         text = if (isCharacterMode) {
                             "Shoot it like a film, matched to your character references"
                         } else {
-                            "Frame the shot using real cinema focal lengths"
+                            "Frame the shot using real cinema cameras & lenses"
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = TextSecondary
@@ -114,11 +142,11 @@ fun CinemaModeCard(
                     onCheckedChange = onToggle,
                     modifier = Modifier.testTag("cinema_mode_switch"),
                     colors = SwitchDefaults.colors(
-                        checkedThumbColor = StudioBlack,
-                        checkedTrackColor = GoldPrimary,
+                        checkedThumbColor = GlassPureWhite,
+                        checkedTrackColor = AccentViolet,
                         uncheckedThumbColor = TextSecondary,
-                        uncheckedTrackColor = StudioPanel,
-                        uncheckedBorderColor = StudioBorder
+                        uncheckedTrackColor = GlassPureWhite.copy(alpha = 0.78f),
+                        uncheckedBorderColor = GlassBorderCool
                     )
                 )
             }
@@ -128,27 +156,51 @@ fun CinemaModeCard(
                 enter = fadeIn() + expandVertically(),
                 exit = fadeOut() + shrinkVertically()
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = "Pick the lens this shot is framed with. Each focal length changes how wide, close, or compressed the scene feels.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = TextMuted
+                Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    // Clear summary of currently selected Lens + Camera
+                    CinemaGearSelectionSummary(
+                        selectedLens = CinemaGearCatalog.findLens(selectedLensGearId),
+                        selectedFocalMm = selectedLensFocalMm,
+                        selectedCamera = CinemaGearCatalog.findCamera(selectedCameraGearId)
                     )
 
-                    val rows = CinemaLens.entries.chunked(3)
+                    // 1. Real Camera Lenses Swipe Gallery (FIRST section inside Cinema Mode)
+                    CinemaLensGallerySection(
+                        lenses = CinemaGearCatalog.LENSES,
+                        selectedLensId = selectedLensGearId,
+                        selectedFocalMm = selectedLensFocalMm,
+                        onSelectLens = onSelectLensGear
+                    )
+
+                    // 2. Separate Professional Cinema Cameras Swipe Gallery directly below
+                    CinemaCameraGallerySection(
+                        cameras = CinemaGearCatalog.CAMERAS,
+                        selectedCameraId = selectedCameraGearId,
+                        onSelectCamera = onSelectCameraGear
+                    )
+
+                    // 3. Preserved Quick Field-of-View Focal Length Presets
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        rows.forEach { rowLenses ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                rowLenses.forEach { lens ->
-                                    CinemaLensTile(
-                                        lens = lens,
-                                        selected = lens == selectedLens,
-                                        onClick = { onSelectLens(lens) },
-                                        modifier = Modifier.weight(1f)
-                                    )
+                        Text(
+                            text = "Quick Field-of-View Presets",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                            color = TextPrimary
+                        )
+                        val rows = CinemaLens.entries.chunked(3)
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            rows.forEach { rowLenses ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    rowLenses.forEach { lens ->
+                                        CinemaLensTile(
+                                            lens = lens,
+                                            selected = lens == selectedLens,
+                                            onClick = { onSelectLens(lens) },
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -166,25 +218,103 @@ private fun CinemaLensTile(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val coneStrokeColor = if (selected) GoldBright else GoldPrimary.copy(alpha = 0.6f)
-    val coneFillColor = if (selected) GoldPrimary.copy(alpha = 0.24f) else GoldPrimary.copy(alpha = 0.11f)
-    val dotColor = if (selected) GoldBright else TextSecondary
+    val context = LocalContext.current
+    val reducedMotion = remember(context) { isLowPerformanceOrReducedMotion(context) }
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
 
-    Surface(
-        onClick = onClick,
+    val scale by animateFloatAsState(
+        targetValue = when {
+            reducedMotion -> 1f
+            isPressed -> 0.95f
+            selected -> 1.03f
+            else -> 1f
+        },
+        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
+        label = "lens_tile_scale"
+    )
+    val liftY by animateDpAsState(
+        targetValue = when {
+            reducedMotion -> 0.dp
+            isPressed -> 1.5.dp
+            selected -> (-1.5).dp
+            else -> 0.dp
+        },
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "lens_tile_lift"
+    )
+
+    val coneStrokeColor = if (selected) AccentViolet else AccentBlue.copy(alpha = 0.65f)
+    val coneFillColor = if (selected) AccentViolet.copy(alpha = 0.18f) else AccentLavender.copy(alpha = 0.14f)
+    val dotColor = if (selected) AccentPink else AccentBlue
+    val shape = RoundedCornerShape(15.dp)
+
+    val shadowMod = if (reducedMotion) {
+        Modifier
+    } else if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+        Modifier.shadow(
+            elevation = if (selected) 8.dp else 3.dp,
+            shape = shape,
+            clip = false,
+            ambientColor = if (selected) CrystalShadowCausticViolet else CrystalShadowDeep.copy(alpha = 0.08f),
+            spotColor = if (selected) AccentViolet.copy(alpha = 0.28f) else CrystalShadowDeep.copy(alpha = 0.10f)
+        )
+    } else {
+        Modifier.shadow(elevation = if (selected) 4.dp else 1.dp, shape = shape, clip = false)
+    }
+
+    Box(
         modifier = modifier
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+                translationY = liftY.toPx()
+            }
+            .then(shadowMod)
+            .clip(shape)
+            .background(
+                if (selected) {
+                    Brush.linearGradient(
+                        listOf(GlassPureWhite, Color(0xFFF2EFFF), Color(0xFFFCEFF8))
+                    )
+                } else {
+                    Brush.verticalGradient(
+                        listOf(GlassPureWhite.copy(alpha = 0.88f), GlassPureWhite.copy(alpha = 0.62f))
+                    )
+                }
+            )
+            .drawWithContent {
+                drawContent()
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        colorStops = arrayOf(
+                            0.0f to CrystalTopHighlight.copy(alpha = 0.72f),
+                            0.30f to Color.Transparent,
+                            0.85f to Color.Transparent,
+                            1.0f to CrystalInnerShadow.copy(alpha = 0.11f)
+                        )
+                    )
+                )
+            }
+            .border(
+                width = if (selected) 1.5.dp else 1.dp,
+                brush = if (selected) GlassBrushes.activeCrystalBorder else Brush.verticalGradient(
+                    listOf(GlassBorder, GlassBorderCool)
+                ),
+                shape = shape
+            )
             .semantics {
                 this.role = Role.RadioButton
                 this.selected = selected
                 this.contentDescription = "${lens.label} lens: ${lens.description}"
             }
-            .testTag("cinema_lens_${lens.mm}"),
-        shape = RoundedCornerShape(12.dp),
-        color = if (selected) GoldContainer else StudioPanel,
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (selected) GoldPrimary else StudioBorder
-        )
+            .clickable(
+                role = Role.RadioButton,
+                interactionSource = interactionSource,
+                indication = ripple(color = AccentViolet.copy(alpha = 0.16f)),
+                onClick = onClick
+            )
+            .testTag("cinema_lens_${lens.mm}")
     ) {
         Column(
             modifier = Modifier
@@ -207,7 +337,7 @@ private fun CinemaLensTile(
                 style = MaterialTheme.typography.labelLarge.copy(
                     fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold
                 ),
-                color = if (selected) GoldBright else TextPrimary,
+                color = if (selected) AccentViolet else TextPrimary,
                 maxLines = 1
             )
             Spacer(modifier = Modifier.height(2.dp))
@@ -248,7 +378,7 @@ private fun CinemaLensFovIcon(
         val arcTopLeft = Offset(cx - radius, cy - radius)
         val arcSize = Size(radius * 2f, radius * 2f)
 
-        // Draw upward-pointing field-of-view cone from the camera lens center
+        // Upward-pointing field-of-view cone from the camera lens center
         val conePath = Path().apply {
             moveTo(cx, cy)
             lineTo(xLeft, yLeft)
@@ -266,7 +396,7 @@ private fun CinemaLensFovIcon(
         drawPath(
             path = conePath,
             color = strokeColor,
-            style = Stroke(width = 1.4.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+            style = Stroke(width = 1.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
         )
         drawCircle(
             color = dotColor,

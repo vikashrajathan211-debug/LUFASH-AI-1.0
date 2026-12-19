@@ -773,3 +773,197 @@ test("AdminPinAuthManager returns 503 when unconfigured, verifies PIN with signe
   });
   assert.equal(limitedRes.statusCode, 429);
 });
+
+test("Admin login verifies name/mobile/code, locks out repeated failures, restores after lockout, and revokes sessions on logout", async () => {
+  const { generateKeyPairSync, createVerify } = await import("node:crypto");
+  const { AdminPinAuthManager } = await import("../src/managers/AdminPinAuthManager.mjs");
+
+  const { publicKey, privateKey } = generateKeyPairSync("rsa", {
+    modulusLength: 2048,
+    publicKeyEncoding: { type: "spki", format: "pem" },
+    privateKeyEncoding: { type: "pkcs8", format: "pem" },
+  });
+
+  let nowMs = 1_750_000_000_000;
+  const adminSecret = "Admin-Test-Secret-774";
+  const adminManager = new AdminPinAuthManager({
+    adminPin: adminSecret,
+    adminName: "Studio Director",
+    ownerPhone: "+919876543210",
+    ownerEmail: "director@example.com",
+    serviceAccountClientEmail: "firebase-adminsdk@gen-lang-client-0883450272.iam.gserviceaccount.com",
+    serviceAccountPrivateKey: privateKey,
+    maxFailedAttempts: 3,
+    lockoutMs: 15 * 60 * 1000,
+    maxPerIpPerHour: 20,
+    maxGlobalPerHour: 50,
+    nowFn: () => nowMs,
+  });
+
+  const pinVer = adminManager.getPinClaimVersion();
+  let issuedSessionId = "";
+
+  const verifyAdminToken = async (token) => {
+    if (token === "active-admin-token") {
+      return {
+        uid: "owner_admin_1",
+        email: "director@example.com",
+        emailVerified: true,
+        phoneNumber: "",
+        role: "owner",
+        ownerAuth: "pin",
+        pinVer,
+        sessionId: issuedSessionId,
+        adminName: "Studio Director",
+        signInProviders: [],
+      };
+    }
+    if (token === "normal-user-token") {
+      return {
+        uid: "regular_user_1",
+        email: "user@example.com",
+        emailVerified: true,
+        phoneNumber: "",
+        role: "",
+        ownerAuth: "",
+        pinVer: "",
+        sessionId: "",
+        signInProviders: ["google.com"],
+      };
+    }
+    throw new Error("Invalid token");
+  };
+
+  const { handler } = createLufashBackendApp({
+    storageRoot: tempDir,
+    verifyToken: verifyAdminToken,
+    gpuAdapter: new GpuModelServerAdapter({ serverUrl: "" }),
+    ownerEmail: "director@example.com",
+    ownerPhone: "+919876543210",
+    adminName: "Studio Director",
+    adminPinManager: adminManager,
+  });
+
+  // 1. Wrong code with correct name & mobile must fail (never leaks secret)
+  const badCodeRes = await invokeHandler(handler, {
+    method: "POST",
+    url: "/api/v1/auth/admin/login",
+    headers: { "x-forwarded-for": "198.51.100.5" },
+    body: {
+      adminName: "Studio Director",
+      mobileNumber: "+91 98765 43210",
+      pin: "000000",
+    },
+  });
+  assert.equal(badCodeRes.statusCode, 400);
+  assert.equal(badCodeRes.json.error.code, "ADMIN_INVALID_CREDENTIALS");
+  assert.equal(badCodeRes.json.error.details.attemptsRemaining, 2);
+  assert.equal(JSON.stringify(badCodeRes.json).includes(adminSecret), false);
+
+  // 2. Correct code with wrong mobile must fail (mobile cannot be bypassed)
+  const badMobileRes = await invokeHandler(handler, {
+    method: "POST",
+    url: "/api/v1/auth/admin/login",
+    headers: { "x-forwarded-for": "198.51.100.5" },
+    body: {
+      adminName: "Studio Director",
+      mobileNumber: "+911111111111",
+      pin: adminSecret,
+    },
+  });
+  assert.equal(badMobileRes.statusCode, 400);
+  assert.equal(badMobileRes.json.error.code, "ADMIN_INVALID_CREDENTIALS");
+  assert.equal(badMobileRes.json.error.details.attemptsRemaining, 1);
+
+  // 3. Third failure triggers temporary lockout (HTTP 429 ADMIN_LOCKED_OUT)
+  const lockTriggerRes = await invokeHandler(handler, {
+    method: "POST",
+    url: "/api/v1/auth/admin/login",
+    headers: { "x-forwarded-for": "198.51.100.5" },
+    body: {
+      adminName: "Studio Director",
+      mobileNumber: "+919876543210",
+      pin: "wrong-again",
+    },
+  });
+  assert.equal(lockTriggerRes.statusCode, 429);
+  assert.equal(lockTriggerRes.json.error.code, "ADMIN_LOCKED_OUT");
+  assert.equal(lockTriggerRes.json.error.details.retryAfterSeconds > 0, true);
+
+  // 4. Even correct credentials are rejected during lockout
+  const blockedDuringLockout = await invokeHandler(handler, {
+    method: "POST",
+    url: "/api/v1/auth/admin/login",
+    headers: { "x-forwarded-for": "198.51.100.5" },
+    body: {
+      adminName: "Studio Director",
+      mobileNumber: "+919876543210",
+      pin: adminSecret,
+    },
+  });
+  assert.equal(blockedDuringLockout.statusCode, 429);
+  assert.equal(blockedDuringLockout.json.error.code, "ADMIN_LOCKED_OUT");
+
+  // 5. After lockout expires, valid credentials succeed and return signed RS256 owner JWT with sid
+  nowMs += 15 * 60 * 1000 + 1000;
+  const okRes = await invokeHandler(handler, {
+    method: "POST",
+    url: "/api/v1/auth/admin/login",
+    headers: { "x-forwarded-for": "198.51.100.5" },
+    body: {
+      adminName: "studio director",
+      mobileNumber: "+91 98765-43210",
+      pin: adminSecret,
+    },
+  });
+  assert.equal(okRes.statusCode, 200);
+  assert.equal(okRes.json.ok, true);
+  assert.equal(okRes.json.role, "owner");
+  assert.equal(okRes.json.adminName, "Studio Director");
+  assert.equal(typeof okRes.json.sessionId, "string");
+  assert.equal(JSON.stringify(okRes.json).includes(adminSecret), false);
+  issuedSessionId = okRes.json.sessionId;
+
+  const [hdrB64, payB64, sigB64] = okRes.json.customToken.split(".");
+  const verifier = createVerify("RSA-SHA256");
+  verifier.update(`${hdrB64}.${payB64}`);
+  assert.equal(verifier.verify(publicKey, sigB64, "base64url"), true);
+  const claims = JSON.parse(Buffer.from(payB64, "base64url").toString("utf8"));
+  assert.equal(claims.claims.role, "owner");
+  assert.equal(claims.claims.sid, issuedSessionId);
+
+  // 6. Active admin session can access /api/v1/me as owner; normal user cannot generate
+  const adminMe = await invokeHandler(handler, {
+    method: "GET",
+    url: "/api/v1/me",
+    headers: { authorization: "Bearer active-admin-token" },
+  });
+  assert.equal(adminMe.statusCode, 200);
+  assert.equal(adminMe.json.isAdmin, true);
+  assert.equal(adminMe.json.canGenerate, true);
+
+  const userGenBlocked = await invokeHandler(handler, {
+    method: "POST",
+    url: "/api/v1/videos/generate",
+    headers: { authorization: "Bearer normal-user-token" },
+    body: { mode: "TEXT_TO_VIDEO", originalPrompt: "Test", model: "lufash_1_0" },
+  });
+  assert.equal(userGenBlocked.statusCode, 403);
+
+  // 7. Logout revokes session server-side immediately; subsequent requests return 401 SESSION_REVOKED
+  const logoutRes = await invokeHandler(handler, {
+    method: "POST",
+    url: "/api/v1/auth/admin/logout",
+    headers: { authorization: "Bearer active-admin-token" },
+  });
+  assert.equal(logoutRes.statusCode, 200);
+  assert.equal(logoutRes.json.revoked, true);
+
+  const revokedMe = await invokeHandler(handler, {
+    method: "GET",
+    url: "/api/v1/me",
+    headers: { authorization: "Bearer active-admin-token" },
+  });
+  assert.equal(revokedMe.statusCode, 401);
+  assert.equal(revokedMe.json.error.code, "SESSION_REVOKED");
+});

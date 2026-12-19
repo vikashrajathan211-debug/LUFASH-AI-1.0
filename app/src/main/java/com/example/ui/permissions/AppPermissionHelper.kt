@@ -44,10 +44,12 @@ import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import com.example.data.auth.findActivity
 import com.example.data.model.VideoCreation
-import com.example.ui.theme.GoldBright
-import com.example.ui.theme.GoldPrimary
-import com.example.ui.theme.StudioBlack
-import com.example.ui.theme.StudioCharcoal
+import com.example.ui.components.GlassBrushes
+import com.example.ui.components.GlassGradientButton
+import com.example.ui.components.GlassIconBadge
+import com.example.ui.theme.AccentViolet
+import com.example.ui.theme.GlassPureWhite
+import com.example.ui.theme.TextOnGradient
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 
@@ -299,28 +301,24 @@ fun PermissionRationaleDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = StudioCharcoal,
+        containerColor = GlassPureWhite,
+        shape = RoundedCornerShape(24.dp),
         icon = {
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = GoldBright.copy(alpha = 0.16f),
-                border = BorderStroke(1.dp, GoldBright.copy(alpha = 0.45f))
-            ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = GoldBright,
-                    modifier = Modifier
-                        .padding(10.dp)
-                        .size(22.dp)
-                )
-            }
+            GlassIconBadge(
+                icon = icon,
+                contentDescription = null,
+                containerSize = 48.dp,
+                iconSize = 24.dp,
+                tint = AccentViolet,
+                gradient = GlassBrushes.iconSoftBlueViolet,
+                shape = RoundedCornerShape(16.dp)
+            )
         },
         title = {
             Text(
                 text = title,
                 color = TextPrimary,
-                style = MaterialTheme.typography.titleLarge
+                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
             )
         },
         text = {
@@ -333,19 +331,15 @@ fun PermissionRationaleDialog(
             }
         },
         confirmButton = {
-            Button(
+            GlassGradientButton(
                 onClick = onConfirm,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = GoldPrimary,
-                    contentColor = StudioBlack
-                ),
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier
-                    .height(48.dp)
-                    .testTag("permission_rationale_confirm")
+                height = 48.dp,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.testTag("permission_rationale_confirm")
             ) {
                 Text(
                     text = confirmLabel,
+                    color = TextOnGradient,
                     style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
                 )
             }
@@ -372,28 +366,24 @@ fun PermissionSettingsDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = StudioCharcoal,
+        containerColor = GlassPureWhite,
+        shape = RoundedCornerShape(24.dp),
         icon = {
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = GoldBright.copy(alpha = 0.16f),
-                border = BorderStroke(1.dp, GoldBright.copy(alpha = 0.45f))
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Settings,
-                    contentDescription = null,
-                    tint = GoldBright,
-                    modifier = Modifier
-                        .padding(10.dp)
-                        .size(22.dp)
-                )
-            }
+            GlassIconBadge(
+                icon = Icons.Filled.Settings,
+                contentDescription = null,
+                containerSize = 48.dp,
+                iconSize = 24.dp,
+                tint = AccentViolet,
+                gradient = GlassBrushes.iconSoftVioletPink,
+                shape = RoundedCornerShape(16.dp)
+            )
         },
         title = {
             Text(
                 text = title,
                 color = TextPrimary,
-                style = MaterialTheme.typography.titleLarge
+                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
             )
         },
         text = {
@@ -404,19 +394,15 @@ fun PermissionSettingsDialog(
             )
         },
         confirmButton = {
-            Button(
+            GlassGradientButton(
                 onClick = onOpenSettings,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = GoldPrimary,
-                    contentColor = StudioBlack
-                ),
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier
-                    .height(48.dp)
-                    .testTag("permission_open_settings_button")
+                height = 48.dp,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.testTag("permission_open_settings_button")
             ) {
                 Text(
                     text = "Open App Settings",
+                    color = TextOnGradient,
                     style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
                 )
             }

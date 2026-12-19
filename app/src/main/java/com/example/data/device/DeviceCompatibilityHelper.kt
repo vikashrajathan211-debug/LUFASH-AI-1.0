@@ -21,8 +21,7 @@ data class DeviceCompatibilityResult(
 }
 
 object DeviceCompatibilityHelper {
-    // Marketed "6 GB RAM" Android phones commonly report ~5.3–5.8 GiB usable kernel memory.
-    const val MIN_RAM_BYTES_FOR_6GB_CLASS: Long = 5_300_000_000L
+    // Android has no strict RAM gate for Lufash AI; video generation runs on the cloud provider.
     const val MIN_ANDROID_API_LEVEL: Int = Build.VERSION_CODES.Q // Android 10 (API 29)
 
     fun evaluate(
@@ -30,14 +29,13 @@ object DeviceCompatibilityHelper {
         androidApiLevel: Int = Build.VERSION.SDK_INT,
         androidReleaseName: String = Build.VERSION.RELEASE ?: androidApiLevel.toString()
     ): DeviceCompatibilityResult {
-        val meetsRam = totalRamBytes >= MIN_RAM_BYTES_FOR_6GB_CLASS
         val meetsOs = androidApiLevel >= MIN_ANDROID_API_LEVEL
         return DeviceCompatibilityResult(
-            isSupported = meetsRam && meetsOs,
+            isSupported = meetsOs,
             totalRamBytes = totalRamBytes.coerceAtLeast(0L),
             androidApiLevel = androidApiLevel,
             androidReleaseName = androidReleaseName,
-            meetsRamRequirement = meetsRam,
+            meetsRamRequirement = true,
             meetsOsRequirement = meetsOs
         )
     }

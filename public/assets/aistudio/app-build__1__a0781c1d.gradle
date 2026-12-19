@@ -1,0 +1,50 @@
+// android/app/build.gradle
+// LUFASH AI — runs locally on the phone's own processor (WebView-based app shell).
+// Minimum Android 10 (API 29). No RAM requirement: it installs and opens on any Android 10+
+// device, whatever its RAM. Video generation itself runs on the cloud provider you configure
+// (Higgsfield/Wan/custom), so the phone's own RAM doesn't limit that part.
+
+plugins {
+    id 'com.android.application'
+    id 'com.google.gms.google-services'
+}
+
+android {
+    namespace 'com.lufash.ai'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId "com.lufash.ai"
+        minSdk 29        // Android 10
+        targetSdk 34
+        versionCode 1
+        versionName "1.0"
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+        debug {
+            minifyEnabled false
+            applicationIdSuffix ".debug"
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    kotlinOptions { jvmTarget = "17" }
+
+    buildFeatures { viewBinding true }
+}
+
+dependencies {
+    implementation platform('com.google.firebase:firebase-bom:33.1.0')
+    implementation 'com.google.firebase:firebase-auth-ktx'
+    implementation 'androidx.webkit:webkit:1.11.0'
+    implementation 'androidx.core:core-ktx:1.13.1'
+    implementation 'androidx.appcompat:appcompat:1.7.0'
+}

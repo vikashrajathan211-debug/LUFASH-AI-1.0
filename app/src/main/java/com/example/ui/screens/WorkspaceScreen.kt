@@ -12,6 +12,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -46,7 +47,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -64,6 +64,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
@@ -81,23 +83,35 @@ import com.example.data.model.GenerationMode
 import com.example.data.model.ReferenceImageItem
 import com.example.data.model.SessionMode
 import com.example.data.model.VideoAspectRatio
-import com.example.ui.theme.GoldBright
-import com.example.ui.theme.GoldContainer
-import com.example.ui.theme.GoldPrimary
+import com.example.ui.components.CinemaModeCard
+import com.example.ui.components.GlassBrushes
+import com.example.ui.components.GlassCard
+import com.example.ui.components.GlassChipPill
+import com.example.ui.components.GlassEntrance
+import com.example.ui.components.GlassGradientButton
+import com.example.ui.components.GlassIconBadge
+import com.example.ui.components.GlassLogoHalo
+import com.example.ui.components.LiquidGenerationCard
+import com.example.ui.components.LiquidRenderPhase
+import com.example.ui.components.WaterDropletAccent
+import com.example.ui.permissions.rememberRenderNotificationGate
+import com.example.ui.theme.AccentBlue
+import com.example.ui.theme.AccentContainer
+import com.example.ui.theme.AccentLavender
+import com.example.ui.theme.AccentPink
+import com.example.ui.theme.AccentViolet
+import com.example.ui.theme.GlassBorder
+import com.example.ui.theme.GlassBorderCool
+import com.example.ui.theme.GlassBorderSubtle
+import com.example.ui.theme.GlassPureWhite
 import com.example.ui.theme.StatusError
 import com.example.ui.theme.StatusErrorContainer
 import com.example.ui.theme.StatusSuccess
-import com.example.ui.theme.StudioBlack
-import com.example.ui.theme.StudioBorder
-import com.example.ui.theme.StudioBorderSubtle
-import com.example.ui.theme.StudioCharcoal
-import com.example.ui.theme.StudioPanel
-import com.example.ui.theme.StudioPanelElevated
+import com.example.ui.theme.StatusSuccessContainer
 import com.example.ui.theme.TextMuted
+import com.example.ui.theme.TextOnGradient
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
-import com.example.ui.components.CinemaModeCard
-import com.example.ui.permissions.rememberRenderNotificationGate
 import com.example.ui.viewmodel.GenerationUiState
 import com.example.ui.viewmodel.StudioViewModel
 import com.example.ui.viewmodel.StudioWorkspaceState
@@ -156,7 +170,7 @@ fun WorkspaceScreen(
     Column(
         modifier = Modifier.fillMaxSize()
     ) {
-        // Unified Top Bar: Logo, App Name, Guest/Logged-In Status, Creations/Settings/Profile
+        // Unified Frosted Glass Top Bar: Logo, App Name, Status, Creations/Settings/Profile
         StudioTopBar(
             sessionMode = sessionMode,
             onOpenCreations = onOpenCreations,
@@ -164,52 +178,58 @@ fun WorkspaceScreen(
             onOpenProfile = onOpenProfile
         )
 
-        HorizontalDivider(color = StudioBorderSubtle)
-
         // Main Workspace:
         // Mode-specific image uploads (only when required by mode)
-        // -> Duration -> Aspect Ratio -> Video Quality -> Select Model -> Prompt -> Generate Video
+        // -> Duration -> Aspect Ratio -> Video Quality -> Select Model -> Cinema Mode -> Prompt -> Generate Video
         Column(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 18.dp),
-            verticalArrangement = Arrangement.spacedBy(18.dp)
+                .padding(horizontal = 18.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             // Mode-specific Frame / Reference Uploads
             if (workspace.mode.supportsFirstFrame || workspace.mode.supportsLastFrame) {
-                Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    if (workspace.mode.supportsFirstFrame) {
-                        val firstLabel = if (workspace.mode == GenerationMode.FIRST_LAST_FRAME) {
-                            "First Frame"
-                        } else {
-                            "Image"
+                GlassEntrance {
+                    GlassCard(
+                        shape = RoundedCornerShape(22.dp),
+                        contentPadding = PaddingValues(16.dp),
+                        elevation = 10.dp
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                            if (workspace.mode.supportsFirstFrame) {
+                                val firstLabel = if (workspace.mode == GenerationMode.FIRST_LAST_FRAME) {
+                                    "First Frame"
+                                } else {
+                                    "Image"
+                                }
+                                FrameUploadSlot(
+                                    label = firstLabel,
+                                    imageUri = workspace.firstFrameUri,
+                                    onPick = {
+                                        firstFramePicker.launch(
+                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                        )
+                                    },
+                                    onRemove = { viewModel.setFirstFrame(null) },
+                                    testTag = "first_frame_upload"
+                                )
+                            }
+                            if (workspace.mode.supportsLastFrame) {
+                                FrameUploadSlot(
+                                    label = "Last Frame",
+                                    imageUri = workspace.lastFrameUri,
+                                    onPick = {
+                                        lastFramePicker.launch(
+                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                        )
+                                    },
+                                    onRemove = { viewModel.setLastFrame(null) },
+                                    testTag = "last_frame_upload"
+                                )
+                            }
                         }
-                        FrameUploadSlot(
-                            label = firstLabel,
-                            imageUri = workspace.firstFrameUri,
-                            onPick = {
-                                firstFramePicker.launch(
-                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                )
-                            },
-                            onRemove = { viewModel.setFirstFrame(null) },
-                            testTag = "first_frame_upload"
-                        )
-                    }
-                    if (workspace.mode.supportsLastFrame) {
-                        FrameUploadSlot(
-                            label = "Last Frame",
-                            imageUri = workspace.lastFrameUri,
-                            onPick = {
-                                lastFramePicker.launch(
-                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                )
-                            },
-                            onRemove = { viewModel.setLastFrame(null) },
-                            testTag = "last_frame_upload"
-                        )
                     }
                 }
             }
@@ -220,156 +240,198 @@ fun WorkspaceScreen(
                 } else {
                     "Reference Images (${workspace.referenceImages.size}/${StudioViewModel.MAX_REFERENCE_IMAGES})"
                 }
-                ReferenceStripSection(
-                    title = refTitle,
-                    items = workspace.referenceImages,
-                    maxItems = StudioViewModel.MAX_REFERENCE_IMAGES,
-                    onAdd = {
-                        multiRefPicker.launch(
-                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                        )
-                    },
-                    onReplace = { id ->
-                        replacingRefId = id
-                        replaceRefPicker.launch(
-                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                        )
-                    },
-                    onRemove = { id -> viewModel.removeReferenceImage(id) }
-                )
-            }
-
-            // 1. Duration Selector: 5, 6, 8, 10 seconds
-            MinimalSettingRow(label = "Duration") {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    listOf(5, 6, 8, 10).forEach { sec ->
-                        StudioOptionPill(
-                            label = "${sec}s",
-                            selected = workspace.durationSeconds == sec,
-                            onClick = { viewModel.updateDuration(sec) },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("duration_${sec}s")
-                        )
-                    }
-                }
-            }
-
-            // 2. Aspect Ratio Selector: 16:9, 9:16, 1:1
-            MinimalSettingRow(label = "Aspect Ratio") {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    VideoAspectRatio.entries.forEach { ratio ->
-                        StudioOptionPill(
-                            label = ratio.label,
-                            selected = workspace.aspectRatio == ratio,
-                            onClick = { viewModel.updateAspectRatio(ratio) },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("aspect_${ratio.label}")
-                        )
-                    }
-                }
-            }
-
-            // 3. Video Quality (Resolution): 720p, 1080p (when supported by selected model)
-            if (workspace.supportedResolutions.isNotEmpty()) {
-                MinimalSettingRow(label = "Video Quality") {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                GlassEntrance {
+                    GlassCard(
+                        shape = RoundedCornerShape(22.dp),
+                        contentPadding = PaddingValues(16.dp),
+                        elevation = 10.dp
                     ) {
-                        workspace.supportedResolutions.forEach { res ->
-                            StudioOptionPill(
-                                label = res.label,
-                                selected = workspace.resolution == res,
-                                onClick = { viewModel.updateResolution(res) },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("quality_${res.label}")
-                            )
-                        }
+                        ReferenceStripSection(
+                            title = refTitle,
+                            items = workspace.referenceImages,
+                            maxItems = StudioViewModel.MAX_REFERENCE_IMAGES,
+                            onAdd = {
+                                multiRefPicker.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                )
+                            },
+                            onReplace = { id ->
+                                replacingRefId = id
+                                replaceRefPicker.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                )
+                            },
+                            onRemove = { id -> viewModel.removeReferenceImage(id) }
+                        )
                     }
                 }
             }
 
-            // 4. Select Model Dropdown (Lufash 1.0 only, no subtitle)
-            SelectModelDropdown(
-                engines = workspace.availableEngines,
-                selectedEngineId = workspace.selectedEngineId,
-                selectedEngineName = workspace.selectedEngineDisplayName,
-                onSelectEngine = viewModel::selectEngine
-            )
+            // Floating 3D Crystal Panel: 1. Duration -> 2. Aspect Ratio -> 3. Video Quality -> 4. Select Model
+            GlassEntrance(delayMillis = 40) {
+                GlassCard(
+                    shape = RoundedCornerShape(24.dp),
+                    elevation = 16.dp,
+                    contentPadding = PaddingValues(18.dp)
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                        // 1. Duration Selector: 5, 6, 8, 10 seconds
+                        MinimalSettingRow(label = "Duration") {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                listOf(5, 6, 8, 10).forEach { sec ->
+                                    StudioOptionPill(
+                                        label = "${sec}s",
+                                        selected = workspace.durationSeconds == sec,
+                                        onClick = { viewModel.updateDuration(sec) },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("duration_${sec}s")
+                                    )
+                                }
+                            }
+                        }
+
+                        // 2. Aspect Ratio Selector: 16:9, 9:16, 1:1
+                        MinimalSettingRow(label = "Aspect Ratio") {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                VideoAspectRatio.entries.forEach { ratio ->
+                                    StudioOptionPill(
+                                        label = ratio.label,
+                                        selected = workspace.aspectRatio == ratio,
+                                        onClick = { viewModel.updateAspectRatio(ratio) },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("aspect_${ratio.label}")
+                                    )
+                                }
+                            }
+                        }
+
+                        // 3. Video Quality (Resolution): 720p, 1080p (when supported by selected model)
+                        if (workspace.supportedResolutions.isNotEmpty()) {
+                            MinimalSettingRow(label = "Video Quality") {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    workspace.supportedResolutions.forEach { res ->
+                                        StudioOptionPill(
+                                            label = res.label,
+                                            selected = workspace.resolution == res,
+                                            onClick = { viewModel.updateResolution(res) },
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .testTag("quality_${res.label}")
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // 4. Select Model Dropdown (Lufash 1.0 only, no subtitle)
+                        SelectModelDropdown(
+                            engines = workspace.availableEngines,
+                            selectedEngineId = workspace.selectedEngineId,
+                            selectedEngineName = workspace.selectedEngineDisplayName,
+                            onSelectEngine = viewModel::selectEngine
+                        )
+                    }
+                }
+            }
 
             // 4b. Cinema Mode & Real Film Lens Selector
-            CinemaModeCard(
-                enabled = workspace.cinemaMode,
-                selectedLens = workspace.cinemaLens,
-                isCharacterMode = workspace.mode == GenerationMode.CHARACTER_REFERENCE,
-                onToggle = viewModel::toggleCinemaMode,
-                onSelectLens = viewModel::selectCinemaLens
-            )
-
-            // 5. Prompt Input Box
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Prompt",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = TextPrimary
-                    )
-                    Text(
-                        text = "${workspace.prompt.length}/2000",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = TextMuted
-                    )
-                }
-
-                OutlinedTextField(
-                    value = workspace.prompt,
-                    onValueChange = viewModel::updatePrompt,
-                    placeholder = {
-                        Text(
-                            text = "Describe the scene you want to create...",
-                            color = TextMuted
-                        )
-                    },
-                    minLines = 4,
-                    maxLines = 7,
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = GoldPrimary,
-                        unfocusedBorderColor = StudioBorder,
-                        focusedContainerColor = StudioCharcoal,
-                        unfocusedContainerColor = StudioCharcoal,
-                        focusedTextColor = TextPrimary,
-                        unfocusedTextColor = TextPrimary,
-                        cursorColor = GoldBright
-                    ),
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("prompt_input_field")
+            GlassEntrance(delayMillis = 80) {
+                CinemaModeCard(
+                    enabled = workspace.cinemaMode,
+                    selectedLens = workspace.cinemaLens,
+                    isCharacterMode = workspace.mode == GenerationMode.CHARACTER_REFERENCE,
+                    onToggle = viewModel::toggleCinemaMode,
+                    onSelectLens = viewModel::selectCinemaLens,
+                    selectedLensGearId = workspace.selectedLensGearId,
+                    selectedLensFocalMm = workspace.selectedLensFocalMm,
+                    selectedCameraGearId = workspace.selectedCameraGearId,
+                    onSelectLensGear = viewModel::selectLensGear,
+                    onSelectCameraGear = viewModel::selectCameraGear
                 )
             }
 
-            // Generation Status / Feedback Banner (only when active)
+            // 5. Prompt Input 3D Crystal Card
+            GlassEntrance(delayMillis = 110) {
+                GlassCard(
+                    shape = RoundedCornerShape(24.dp),
+                    showEdgeLight = workspace.prompt.isNotBlank(),
+                    elevation = 16.dp,
+                    contentPadding = PaddingValues(18.dp)
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Prompt",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = TextPrimary
+                            )
+                            Surface(
+                                shape = CircleShape,
+                                color = AccentContainer.copy(alpha = 0.72f),
+                                border = BorderStroke(1.dp, GlassPureWhite.copy(alpha = 0.85f))
+                            ) {
+                                Text(
+                                    text = "${workspace.prompt.length}/2000",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = AccentViolet,
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                                )
+                            }
+                        }
+
+                        OutlinedTextField(
+                            value = workspace.prompt,
+                            onValueChange = viewModel::updatePrompt,
+                            placeholder = {
+                                Text(
+                                    text = "Describe the scene you want to create...",
+                                    color = TextMuted
+                                )
+                            },
+                            minLines = 4,
+                            maxLines = 7,
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = AccentViolet,
+                                unfocusedBorderColor = GlassBorderCool,
+                                focusedContainerColor = GlassPureWhite.copy(alpha = 0.92f),
+                                unfocusedContainerColor = GlassPureWhite.copy(alpha = 0.72f),
+                                focusedTextColor = TextPrimary,
+                                unfocusedTextColor = TextPrimary,
+                                cursorColor = AccentBlue
+                            ),
+                            shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("prompt_input_field")
+                        )
+                    }
+                }
+            }
+
+            // Liquid-Glass Real Generation State Card (only when active/completed/error)
             GenerationStatusBanner(
                 generationState = generationState,
                 onCancel = viewModel::cancelActiveGeneration,
                 onOpenPreview = onNavigateToPreview
             )
 
-            // 6. Generate Video Button
-            Button(
+            // 6. Generate Video 3D Liquid Glass Button
+            GlassGradientButton(
                 onClick = {
                     if (viewModel.isGuest) {
                         viewModel.generateVideo(context, onNavigateToPreview)
@@ -378,31 +440,31 @@ fun WorkspaceScreen(
                     }
                 },
                 enabled = generationState !is GenerationUiState.Generating,
+                shape = RoundedCornerShape(18.dp),
+                height = 56.dp,
+                showEdgeLight = generationState !is GenerationUiState.Generating,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(54.dp)
-                    .testTag("generate_video_button"),
-                shape = RoundedCornerShape(14.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = GoldPrimary,
-                    contentColor = StudioBlack,
-                    disabledContainerColor = GoldPrimary.copy(alpha = 0.4f)
-                )
+                    .testTag("generate_video_button")
             ) {
                 Icon(
                     imageVector = if (viewModel.isGuest) Icons.Filled.Lock else Icons.Filled.MovieCreation,
                     contentDescription = null,
-                    modifier = Modifier.size(19.dp)
+                    tint = TextOnGradient,
+                    modifier = Modifier.size(20.dp)
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
                     text = if (viewModel.isGuest) "Generate Video (Sign In Required)" else "Generate Video",
+                    color = TextOnGradient,
                     style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
                 )
             }
+
+            Spacer(modifier = Modifier.height(4.dp))
         }
 
-        // Seedance-Inspired Bottom Generation Mode Selector
+        // Frosted Glass Bottom Generation Mode Selector
         BottomModeSelector(
             selectedMode = workspace.mode,
             onSelectMode = viewModel::selectMode
@@ -424,7 +486,7 @@ private fun SelectModelDropdown(
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
             text = "Select Model",
-            style = MaterialTheme.typography.titleSmall,
+            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
             color = TextPrimary
         )
 
@@ -439,10 +501,12 @@ private fun SelectModelDropdown(
                     }
                     .testTag("select_model_dropdown"),
                 shape = RoundedCornerShape(14.dp),
-                color = StudioCharcoal,
+                color = GlassPureWhite.copy(alpha = 0.78f),
                 border = BorderStroke(
-                    width = 1.dp,
-                    color = if (expanded) GoldPrimary else StudioBorder
+                    width = if (expanded) 1.4.dp else 1.dp,
+                    brush = if (expanded) GlassBrushes.secondaryAccent else Brush.linearGradient(
+                        listOf(GlassBorder, GlassBorderCool)
+                    )
                 )
             ) {
                 Row(
@@ -466,7 +530,7 @@ private fun SelectModelDropdown(
                             Icons.Filled.KeyboardArrowDown
                         },
                         contentDescription = "Select Model",
-                        tint = GoldBright,
+                        tint = AccentViolet,
                         modifier = Modifier.size(22.dp)
                     )
                 }
@@ -483,7 +547,7 @@ private fun SelectModelDropdown(
                             Modifier
                         }
                     )
-                    .background(StudioPanelElevated)
+                    .background(GlassPureWhite)
             ) {
                 engines.forEach { engine ->
                     val isSelected = engine.id == selectedEngineId
@@ -494,7 +558,7 @@ private fun SelectModelDropdown(
                                 style = MaterialTheme.typography.bodyLarge.copy(
                                     fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal
                                 ),
-                                color = if (isSelected) GoldBright else TextPrimary
+                                color = if (isSelected) AccentViolet else TextPrimary
                             )
                         },
                         onClick = {
@@ -516,99 +580,121 @@ private fun StudioTopBar(
     onOpenSettings: () -> Unit,
     onOpenProfile: () -> Unit
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(StudioCharcoal.copy(alpha = 0.88f))
-            .windowInsetsPadding(WindowInsets.statusBars)
-            .padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
+    Surface(
+        color = GlassPureWhite.copy(alpha = 0.80f),
+        border = BorderStroke(1.dp, GlassPureWhite.copy(alpha = 0.90f)),
+        shadowElevation = 4.dp,
+        modifier = Modifier.fillMaxWidth()
     ) {
-        // Logo + App Name + Status
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            modifier = Modifier.weight(1f)
-        ) {
-            Image(
-                painter = painterResource(id = R.drawable.ic_studio_emblem),
-                contentDescription = "Lufash AI",
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
                 modifier = Modifier
-                    .size(40.dp)
-                    .clip(CircleShape),
-                contentScale = ContentScale.Fit
-            )
-            Column {
-                Text(
-                    text = "Lufash AI",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = TextPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                    .fillMaxWidth()
+                    .windowInsetsPadding(WindowInsets.statusBars)
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                // Official Logo inside Glass Halo + App Name + Status
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.weight(1f)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(6.dp)
-                            .clip(CircleShape)
-                            .background(if (sessionMode is SessionMode.Guest) GoldBright else StatusSuccess)
-                    )
-                    Text(
-                        text = when (sessionMode) {
-                            is SessionMode.Authenticated -> sessionMode.displayName
-                                .substringBefore(" ")
-                                .ifBlank { sessionMode.phoneNumber.ifBlank { "Signed In" } }
-                            SessionMode.Guest -> "Guest"
-                            else -> "Studio"
-                        },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (sessionMode is SessionMode.Guest) GoldBright else TextSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    GlassLogoHalo(size = 44.dp) {
+                        Image(
+                            painter = painterResource(id = R.drawable.ic_studio_emblem),
+                            contentDescription = "Lufash AI",
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clip(CircleShape),
+                            contentScale = ContentScale.Fit
+                        )
+                    }
+                    Column {
+                        Text(
+                            text = "Lufash AI",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(if (sessionMode is SessionMode.Guest) AccentPink else StatusSuccess)
+                            )
+                            Text(
+                                text = when (sessionMode) {
+                                    is SessionMode.Authenticated -> sessionMode.displayName
+                                        .substringBefore(" ")
+                                        .ifBlank { sessionMode.phoneNumber.ifBlank { "Signed In" } }
+                                    SessionMode.Guest -> "Guest"
+                                    else -> "Studio"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (sessionMode is SessionMode.Guest) AccentViolet else TextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+
+                // Action Icons: My Creations, Settings, Profile (all 48dp touch targets)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(
+                        onClick = onOpenCreations,
+                        modifier = Modifier.testTag("topbar_creations_button")
+                    ) {
+                        GlassIconBadge(
+                            icon = Icons.Outlined.VideoLibrary,
+                            contentDescription = "My Creations",
+                            containerSize = 36.dp,
+                            iconSize = 19.dp,
+                            tint = AccentBlue,
+                            gradient = GlassBrushes.iconSoftCyanBlue
+                        )
+                    }
+                    IconButton(
+                        onClick = onOpenSettings,
+                        modifier = Modifier.testTag("topbar_settings_button")
+                    ) {
+                        GlassIconBadge(
+                            icon = Icons.Outlined.Settings,
+                            contentDescription = "Settings",
+                            containerSize = 36.dp,
+                            iconSize = 19.dp,
+                            tint = TextPrimary,
+                            gradient = GlassBrushes.iconSoftBlueViolet
+                        )
+                    }
+                    IconButton(
+                        onClick = onOpenProfile,
+                        modifier = Modifier.testTag("topbar_profile_button")
+                    ) {
+                        GlassIconBadge(
+                            icon = Icons.Outlined.AccountCircle,
+                            contentDescription = "Profile",
+                            containerSize = 36.dp,
+                            iconSize = 20.dp,
+                            tint = AccentViolet,
+                            gradient = GlassBrushes.iconSoftVioletPink
+                        )
+                    }
                 }
             }
-        }
-
-        // Action Icons: My Creations, Settings, Profile (all 48dp touch targets)
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(
-                onClick = onOpenCreations,
-                modifier = Modifier.testTag("topbar_creations_button")
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.VideoLibrary,
-                    contentDescription = "My Creations",
-                    tint = TextPrimary,
-                    modifier = Modifier.size(22.dp)
-                )
-            }
-            IconButton(
-                onClick = onOpenSettings,
-                modifier = Modifier.testTag("topbar_settings_button")
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.Settings,
-                    contentDescription = "Settings",
-                    tint = TextPrimary,
-                    modifier = Modifier.size(22.dp)
-                )
-            }
-            IconButton(
-                onClick = onOpenProfile,
-                modifier = Modifier.testTag("topbar_profile_button")
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.AccountCircle,
-                    contentDescription = "Profile",
-                    tint = GoldBright,
-                    modifier = Modifier.size(24.dp)
-                )
-            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .background(GlassBorderSubtle)
+            )
         }
     }
 }
@@ -630,7 +716,7 @@ private fun FrameUploadSlot(
         ) {
             Text(
                 text = label,
-                style = MaterialTheme.typography.titleSmall,
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                 color = TextPrimary
             )
             if (imageUri != null) {
@@ -642,7 +728,7 @@ private fun FrameUploadSlot(
                         Icon(
                             imageVector = Icons.Filled.Refresh,
                             contentDescription = "Replace $label",
-                            tint = GoldBright,
+                            tint = AccentViolet,
                             modifier = Modifier.size(19.dp)
                         )
                     }
@@ -665,12 +751,22 @@ private fun FrameUploadSlot(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(16f / 9f)
-                .clip(RoundedCornerShape(14.dp))
-                .background(StudioCharcoal)
+                .clip(RoundedCornerShape(16.dp))
+                .background(
+                    Brush.linearGradient(
+                        colors = listOf(
+                            GlassPureWhite.copy(alpha = 0.88f),
+                            AccentBlue.copy(alpha = 0.05f),
+                            AccentLavender.copy(alpha = 0.10f)
+                        )
+                    )
+                )
                 .border(
-                    width = 1.dp,
-                    color = if (imageUri != null) GoldPrimary.copy(alpha = 0.65f) else StudioBorder,
-                    shape = RoundedCornerShape(14.dp)
+                    width = if (imageUri != null) 1.6.dp else 1.dp,
+                    brush = if (imageUri != null) GlassBrushes.activeCrystalBorder else Brush.linearGradient(
+                        listOf(GlassPureWhite, GlassBorderCool)
+                    ),
+                    shape = RoundedCornerShape(16.dp)
                 )
                 .clickable(onClick = onPick)
                 .testTag(testTag),
@@ -686,20 +782,41 @@ private fun FrameUploadSlot(
                     modifier = Modifier.fillMaxSize(),
                     contentScale = ContentScale.Crop
                 )
+                // Delicate top-edge crystal glass sheen over uploaded frame
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.linearGradient(
+                                colors = listOf(
+                                    GlassPureWhite.copy(alpha = 0.24f),
+                                    Color.Transparent,
+                                    Color.Transparent
+                                )
+                            )
+                        )
+                )
             } else {
+                WaterDropletAccent(
+                    dropletCount = 3,
+                    modifier = Modifier.fillMaxSize()
+                )
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Filled.AddPhotoAlternate,
+                    GlassIconBadge(
+                        icon = Icons.Filled.AddPhotoAlternate,
                         contentDescription = "Upload $label",
-                        tint = GoldBright,
-                        modifier = Modifier.size(28.dp)
+                        containerSize = 50.dp,
+                        iconSize = 24.dp,
+                        tint = AccentViolet,
+                        gradient = GlassBrushes.iconSoftBlueViolet,
+                        shape = RoundedCornerShape(16.dp)
                     )
                     Text(
                         text = "Upload $label",
-                        style = MaterialTheme.typography.bodySmall,
+                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
                         color = TextSecondary
                     )
                 }
@@ -721,7 +838,7 @@ private fun ReferenceStripSection(
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(
             text = title,
-            style = MaterialTheme.typography.titleSmall,
+            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
             color = TextPrimary
         )
 
@@ -734,10 +851,10 @@ private fun ReferenceStripSection(
             items.forEach { item ->
                 Box(
                     modifier = Modifier
-                        .size(112.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(StudioCharcoal)
-                        .border(1.dp, GoldPrimary.copy(alpha = 0.55f), RoundedCornerShape(14.dp))
+                        .size(116.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(GlassPureWhite.copy(alpha = 0.85f))
+                        .border(1.2.dp, GlassBrushes.secondaryAccent, RoundedCornerShape(16.dp))
                 ) {
                     AsyncImage(
                         model = ImageRequest.Builder(context)
@@ -750,13 +867,14 @@ private fun ReferenceStripSection(
                             .clickable { onReplace(item.id) },
                         contentScale = ContentScale.Crop
                     )
-                    // Replace & Remove controls (48dp touch targets preserved)
+                    // Frosted white replace & remove controls (48dp touch targets preserved)
                     Row(
                         modifier = Modifier
                             .align(Alignment.TopEnd)
                             .padding(4.dp)
                             .clip(CircleShape)
-                            .background(StudioBlack.copy(alpha = 0.72f)),
+                            .background(GlassPureWhite.copy(alpha = 0.88f))
+                            .border(1.dp, GlassPureWhite, CircleShape),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         IconButton(
@@ -766,7 +884,7 @@ private fun ReferenceStripSection(
                             Icon(
                                 imageVector = Icons.Filled.Refresh,
                                 contentDescription = "Replace reference",
-                                tint = GoldBright,
+                                tint = AccentViolet,
                                 modifier = Modifier.size(16.dp)
                             )
                         }
@@ -788,23 +906,25 @@ private fun ReferenceStripSection(
             if (items.size < maxItems) {
                 Box(
                     modifier = Modifier
-                        .size(112.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(StudioCharcoal)
-                        .border(1.dp, StudioBorder, RoundedCornerShape(14.dp))
+                        .size(116.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(GlassPureWhite.copy(alpha = 0.72f))
+                        .border(1.dp, GlassBorderCool, RoundedCornerShape(16.dp))
                         .clickable(onClick = onAdd)
                         .testTag("add_reference_images_button"),
                     contentAlignment = Alignment.Center
                 ) {
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Filled.Add,
+                        GlassIconBadge(
+                            icon = Icons.Filled.Add,
                             contentDescription = "Add reference",
-                            tint = GoldBright,
-                            modifier = Modifier.size(24.dp)
+                            containerSize = 36.dp,
+                            iconSize = 20.dp,
+                            tint = AccentViolet,
+                            gradient = GlassBrushes.iconSoftVioletPink
                         )
                         Text(
                             text = "Add Image",
@@ -826,7 +946,7 @@ private fun MinimalSettingRow(
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
             text = label,
-            style = MaterialTheme.typography.titleSmall,
+            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
             color = TextPrimary
         )
         content()
@@ -840,25 +960,21 @@ private fun StudioOptionPill(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Surface(
+    GlassChipPill(
         onClick = onClick,
-        modifier = modifier.height(48.dp),
-        shape = RoundedCornerShape(12.dp),
-        color = if (selected) GoldContainer else StudioPanel,
-        border = BorderStroke(1.dp, if (selected) GoldPrimary else StudioBorder)
+        selected = selected,
+        shape = RoundedCornerShape(13.dp),
+        modifier = modifier
     ) {
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier.padding(horizontal = 8.dp)
-        ) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium,
-                color = if (selected) GoldBright else TextSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium.copy(
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+            ),
+            color = if (selected) AccentViolet else TextSecondary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
@@ -872,75 +988,38 @@ private fun GenerationStatusBanner(
         GenerationUiState.Idle -> Unit
 
         is GenerationUiState.Generating -> {
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(14.dp),
-                color = StudioCharcoal,
-                border = BorderStroke(1.dp, GoldPrimary.copy(alpha = 0.55f))
-            ) {
-                Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "Generating Video",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = TextPrimary
-                        )
-                        Text(
-                            text = "${generationState.progress}%",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = GoldBright
-                        )
-                    }
-                    LinearProgressIndicator(
-                        progress = { generationState.progress / 100f },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(6.dp)
-                            .clip(CircleShape),
-                        color = GoldPrimary,
-                        trackColor = StudioPanelElevated
-                    )
-                    Text(
-                        text = generationState.statusMessage,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = TextSecondary
-                    )
-                    OutlinedButton(
-                        onClick = onCancel,
-                        shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.dp, StudioBorder),
-                        modifier = Modifier.height(48.dp)
-                    ) {
-                        Text("Cancel", color = TextSecondary)
-                    }
-                }
+            val lowerMsg = generationState.statusMessage.lowercase()
+            val phase = when {
+                lowerMsg.contains("waiting") ||
+                    lowerMsg.contains("queued") ||
+                    lowerMsg.contains("connecting") ||
+                    lowerMsg.contains("initializing") -> LiquidRenderPhase.WAITING
+                else -> LiquidRenderPhase.PROCESSING
             }
+            // Never display invented percentages: pass null since backend snapshot reports status only.
+            LiquidGenerationCard(
+                phase = phase,
+                statusMessage = generationState.statusMessage,
+                reportedProgress = null,
+                onCancel = onCancel
+            )
         }
 
         is GenerationUiState.ConfigurationRequired -> {
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("generation_unavailable_banner"),
-                shape = RoundedCornerShape(14.dp),
-                color = StudioCharcoal,
-                border = BorderStroke(1.dp, GoldPrimary.copy(alpha = 0.5f))
+            GlassCard(
+                modifier = Modifier.testTag("generation_unavailable_banner"),
+                shape = RoundedCornerShape(20.dp),
+                contentPadding = PaddingValues(16.dp),
+                borderBrush = Brush.linearGradient(
+                    listOf(GlassPureWhite, AccentLavender.copy(alpha = 0.55f), AccentBlue.copy(alpha = 0.35f))
+                ),
+                elevation = 10.dp
             ) {
-                Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
                         text = generationState.title,
-                        style = MaterialTheme.typography.titleSmall,
-                        color = GoldBright
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = AccentViolet
                     )
                     Text(
                         text = generationState.guidance,
@@ -952,63 +1031,18 @@ private fun GenerationStatusBanner(
         }
 
         is GenerationUiState.Error -> {
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("generation_error_banner"),
-                shape = RoundedCornerShape(14.dp),
-                color = StatusErrorContainer,
-                border = BorderStroke(1.dp, StatusError.copy(alpha = 0.45f))
-            ) {
-                Row(
-                    modifier = Modifier.padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Info,
-                        contentDescription = null,
-                        tint = StatusError,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Text(
-                        text = generationState.message,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = TextPrimary
-                    )
-                }
-            }
+            LiquidGenerationCard(
+                phase = LiquidRenderPhase.FAILED,
+                statusMessage = generationState.message
+            )
         }
 
         is GenerationUiState.Success -> {
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(14.dp),
-                color = StudioCharcoal,
-                border = BorderStroke(1.dp, StatusSuccess.copy(alpha = 0.55f))
-            ) {
-                Row(
-                    modifier = Modifier.padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        text = "Video Ready",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = StatusSuccess
-                    )
-                    Button(
-                        onClick = onOpenPreview,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = StatusSuccess,
-                            contentColor = StudioBlack
-                        ),
-                        modifier = Modifier.height(48.dp)
-                    ) {
-                        Text("Open Player")
-                    }
-                }
-            }
+            LiquidGenerationCard(
+                phase = LiquidRenderPhase.COMPLETED,
+                statusMessage = "Quality verified. Ready to preview.",
+                onOpenPreview = onOpenPreview
+            )
         }
     }
 }
@@ -1019,44 +1053,52 @@ private fun BottomModeSelector(
     onSelectMode: (GenerationMode) -> Unit
 ) {
     Surface(
-        color = StudioCharcoal.copy(alpha = 0.90f),
-        border = BorderStroke(1.dp, StudioBorderSubtle),
+        color = GlassPureWhite.copy(alpha = 0.86f),
+        border = BorderStroke(1.dp, GlassPureWhite.copy(alpha = 0.92f)),
+        shadowElevation = 8.dp,
         modifier = Modifier.fillMaxWidth()
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            GenerationMode.entries.forEach { mode ->
-                val selected = selectedMode == mode
-                Surface(
-                    onClick = { onSelectMode(mode) },
-                    shape = RoundedCornerShape(12.dp),
-                    color = if (selected) GoldContainer else StudioPanel,
-                    border = BorderStroke(
-                        width = 1.dp,
-                        color = if (selected) GoldPrimary else StudioBorder
-                    ),
-                    modifier = Modifier
-                        .height(48.dp)
-                        .testTag("bottom_mode_${mode.name.lowercase()}")
-                ) {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier.padding(horizontal = 14.dp)
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .background(
+                        Brush.horizontalGradient(
+                            listOf(
+                                Color.Transparent,
+                                GlassBorderCool,
+                                AccentPink.copy(alpha = 0.22f),
+                                Color.Transparent
+                            )
+                        )
+                    )
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                GenerationMode.entries.forEach { mode ->
+                    val selected = selectedMode == mode
+                    GlassChipPill(
+                        onClick = { onSelectMode(mode) },
+                        selected = selected,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.testTag("bottom_mode_${mode.name.lowercase()}")
                     ) {
                         Text(
                             text = mode.title,
                             style = MaterialTheme.typography.labelLarge.copy(
                                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
                             ),
-                            color = if (selected) GoldBright else TextSecondary,
-                            maxLines = 1
+                            color = if (selected) AccentViolet else TextSecondary,
+                            maxLines = 1,
+                            modifier = Modifier.padding(horizontal = 4.dp)
                         )
                     }
                 }

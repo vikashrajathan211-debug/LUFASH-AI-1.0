@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -61,16 +62,21 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import com.example.data.model.VideoAspectRatio
 import com.example.data.model.VideoCreation
+import com.example.ui.components.GlassBrushes
+import com.example.ui.components.GlassCard
+import com.example.ui.components.GlassEntrance
+import com.example.ui.components.GlassGradientButton
+import com.example.ui.components.GlassIconBadge
 import com.example.ui.permissions.rememberProtectedVideoDownload
-import com.example.ui.theme.StudioBlack
-import com.example.ui.theme.StudioBorder
-import com.example.ui.theme.StudioCharcoal
-import com.example.ui.theme.StudioPanel
-import com.example.ui.theme.StudioPanelElevated
+import com.example.ui.theme.AccentBlue
+import com.example.ui.theme.AccentContainer
+import com.example.ui.theme.AccentViolet
+import com.example.ui.theme.GlassBorderCool
+import com.example.ui.theme.GlassPureWhite
+import com.example.ui.theme.TextOnGradient
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
-import com.example.ui.theme.VioletBright
-import com.example.ui.theme.VioletPrimary
+import com.example.ui.theme.VideoStageBlack
 import com.example.ui.viewmodel.StudioViewModel
 
 @Composable
@@ -86,14 +92,25 @@ fun VideoPreviewScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .windowInsetsPadding(WindowInsets.safeDrawing),
+                .windowInsetsPadding(WindowInsets.safeDrawing)
+                .padding(24.dp),
             contentAlignment = Alignment.Center
         ) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("No video selected for preview", color = TextSecondary)
-                Spacer(modifier = Modifier.height(12.dp))
-                OutlinedButton(onClick = onBack, modifier = Modifier.height(48.dp)) {
-                    Text("Return")
+            GlassCard(shape = RoundedCornerShape(24.dp)) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text("No video selected for preview", color = TextSecondary)
+                    OutlinedButton(
+                        onClick = onBack,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, GlassBorderCool),
+                        modifier = Modifier.height(48.dp)
+                    ) {
+                        Text("Return", color = TextPrimary)
+                    }
                 }
             }
         }
@@ -138,7 +155,7 @@ fun VideoPreviewScreen(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(StudioBlack)
+                    .background(VideoStageBlack)
             ) {
                 AndroidView(
                     factory = { ctx ->
@@ -160,7 +177,7 @@ fun VideoPreviewScreen(
                     Icon(
                         imageVector = Icons.Filled.FullscreenExit,
                         contentDescription = "Exit Fullscreen",
-                        tint = TextPrimary
+                        tint = TextOnGradient
                     )
                 }
             }
@@ -172,8 +189,8 @@ fun VideoPreviewScreen(
             .fillMaxSize()
             .windowInsetsPadding(WindowInsets.safeDrawing)
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp, vertical = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(18.dp)
+            .padding(horizontal = 18.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         // Top Bar
         Row(
@@ -181,66 +198,76 @@ fun VideoPreviewScreen(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 IconButton(onClick = onBack) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                    GlassIconBadge(
+                        icon = Icons.AutoMirrored.Filled.ArrowBack,
                         contentDescription = "Back",
-                        tint = TextPrimary
+                        containerSize = 38.dp,
+                        iconSize = 20.dp,
+                        tint = TextPrimary,
+                        gradient = GlassBrushes.cardSheen,
+                        shape = CircleShape
                     )
                 }
                 Text(
                     text = "Video Preview",
-                    style = MaterialTheme.typography.titleLarge,
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
                     color = TextPrimary
                 )
             }
             Surface(
-                shape = RoundedCornerShape(8.dp),
-                color = StudioPanelElevated
+                shape = RoundedCornerShape(10.dp),
+                color = GlassPureWhite.copy(alpha = 0.86f),
+                border = BorderStroke(1.dp, GlassBorderCool)
             ) {
                 Text(
                     text = "${creation.durationSeconds}s · ${creation.resolution}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = VioletBright,
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                    color = AccentViolet,
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                 )
             }
         }
 
-        // Media3 ExoPlayer Stage
+        // Media3 ExoPlayer Stage framed cleanly inside a floating glass bezel
         val ratio = VideoAspectRatio.safeFromLabel(creation.aspectRatio).ratioFloat
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(20.dp),
-            color = StudioCharcoal,
-            border = BorderStroke(1.dp, StudioBorder)
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(ratio.coerceIn(0.65f, 1.85f))
-                    .clip(RoundedCornerShape(20.dp))
-                    .background(StudioBlack),
-                contentAlignment = Alignment.Center
+        GlassEntrance {
+            GlassCard(
+                shape = RoundedCornerShape(24.dp),
+                showEdgeLight = true,
+                contentPadding = PaddingValues(8.dp),
+                elevation = 18.dp
             ) {
-                if (!mediaUriString.isNullOrBlank()) {
-                    AndroidView(
-                        factory = { ctx ->
-                            PlayerView(ctx).apply {
-                                player = exoPlayer
-                                useController = true
-                            }
-                        },
-                        update = { it.player = exoPlayer },
-                        modifier = Modifier.fillMaxSize()
-                    )
-                } else {
-                    Text(
-                        text = "Video URI unavailable",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = TextSecondary
-                    )
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(ratio.coerceIn(0.65f, 1.85f))
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(VideoStageBlack),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (!mediaUriString.isNullOrBlank()) {
+                        AndroidView(
+                            factory = { ctx ->
+                                PlayerView(ctx).apply {
+                                    player = exoPlayer
+                                    useController = true
+                                }
+                            },
+                            update = { it.player = exoPlayer },
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
+                        Text(
+                            text = "Video URI unavailable",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = TextOnGradient.copy(alpha = 0.78f)
+                        )
+                    }
                 }
             }
         }
@@ -250,27 +277,26 @@ fun VideoPreviewScreen(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Button(
+            GlassGradientButton(
                 onClick = {
                     if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
                 },
+                height = 52.dp,
+                shape = RoundedCornerShape(16.dp),
+                showEdgeLight = true,
                 modifier = Modifier
                     .weight(1f)
-                    .height(50.dp)
-                    .testTag("preview_play_pause_button"),
-                shape = RoundedCornerShape(14.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = VioletPrimary,
-                    contentColor = StudioBlack
-                )
+                    .testTag("preview_play_pause_button")
             ) {
                 Icon(
                     imageVector = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                    contentDescription = null
+                    contentDescription = null,
+                    tint = TextOnGradient
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
                     text = if (isPlaying) "Pause" else "Play",
+                    color = TextOnGradient,
                     style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
                 )
             }
@@ -278,50 +304,54 @@ fun VideoPreviewScreen(
             OutlinedButton(
                 onClick = { isFullscreen = true },
                 modifier = Modifier
-                    .height(50.dp)
+                    .height(52.dp)
                     .testTag("preview_fullscreen_button"),
-                shape = RoundedCornerShape(14.dp),
-                border = BorderStroke(1.dp, StudioBorder),
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(1.dp, GlassBorderCool),
                 colors = ButtonDefaults.outlinedButtonColors(
-                    containerColor = StudioPanel,
+                    containerColor = GlassPureWhite.copy(alpha = 0.82f),
                     contentColor = TextPrimary
                 )
             ) {
                 Icon(
                     imageVector = Icons.Filled.Fullscreen,
-                    contentDescription = "Fullscreen Preview"
+                    contentDescription = "Fullscreen Preview",
+                    tint = TextPrimary
                 )
                 Spacer(modifier = Modifier.width(6.dp))
-                Text("Fullscreen")
+                Text("Fullscreen", fontWeight = FontWeight.SemiBold)
             }
         }
 
-        // Metadata Card
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(18.dp),
-            color = StudioCharcoal,
-            border = BorderStroke(1.dp, StudioBorder)
-        ) {
-            Column(
-                modifier = Modifier.padding(18.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+        // Metadata Glass Card
+        GlassEntrance(delayMillis = 50) {
+            GlassCard(
+                shape = RoundedCornerShape(22.dp),
+                contentPadding = PaddingValues(18.dp)
             ) {
-                Text(
-                    text = creation.title.ifBlank { "Generated Video" },
-                    style = MaterialTheme.typography.titleMedium,
-                    color = TextPrimary
-                )
-                Text(
-                    text = creation.prompt,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = TextSecondary
-                )
-                Text(
-                    text = "${creation.engineName} · ${creation.aspectRatio} · ${creation.quality}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = VioletBright
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = creation.title.ifBlank { "Generated Video" },
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        color = TextPrimary
+                    )
+                    Text(
+                        text = creation.prompt,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = AccentContainer.copy(alpha = 0.72f)
+                    ) {
+                        Text(
+                            text = "${creation.engineName} · ${creation.aspectRatio} · ${creation.quality}",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = AccentViolet,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                        )
+                    }
+                }
             }
         }
 
@@ -337,12 +367,21 @@ fun VideoPreviewScreen(
                     .height(50.dp)
                     .testTag("preview_download_button"),
                 shape = RoundedCornerShape(14.dp),
-                border = BorderStroke(1.dp, StudioBorder),
+                border = BorderStroke(1.dp, GlassBorderCool),
+                colors = ButtonDefaults.outlinedButtonColors(
+                    containerColor = GlassPureWhite.copy(alpha = 0.82f),
+                    contentColor = AccentBlue
+                ),
                 contentPadding = PaddingValues(horizontal = 12.dp)
             ) {
-                Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                Icon(
+                    imageVector = Icons.Filled.Download,
+                    contentDescription = null,
+                    tint = AccentBlue,
+                    modifier = Modifier.size(18.dp)
+                )
                 Spacer(modifier = Modifier.width(6.dp))
-                Text("Download")
+                Text("Download", fontWeight = FontWeight.SemiBold)
             }
 
             if (creation.id.isBlank()) {
@@ -354,14 +393,18 @@ fun VideoPreviewScreen(
                         .testTag("preview_save_button"),
                     shape = RoundedCornerShape(14.dp),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = StudioPanelElevated,
-                        contentColor = VioletBright
+                        containerColor = AccentContainer,
+                        contentColor = AccentViolet
                     ),
                     contentPadding = PaddingValues(horizontal = 12.dp)
                 ) {
-                    Icon(Icons.Filled.BookmarkAdd, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Icon(
+                        imageVector = Icons.Filled.BookmarkAdd,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Save")
+                    Text("Save", fontWeight = FontWeight.SemiBold)
                 }
             }
         }
@@ -373,11 +416,15 @@ fun VideoPreviewScreen(
                 .height(50.dp)
                 .testTag("preview_generate_again_button"),
             shape = RoundedCornerShape(14.dp),
-            border = BorderStroke(1.dp, VioletPrimary.copy(alpha = 0.5f))
+            border = BorderStroke(1.dp, AccentViolet.copy(alpha = 0.42f)),
+            colors = ButtonDefaults.outlinedButtonColors(
+                containerColor = GlassPureWhite.copy(alpha = 0.78f),
+                contentColor = AccentViolet
+            )
         ) {
-            Icon(Icons.Filled.Replay, contentDescription = null, tint = VioletBright)
+            Icon(Icons.Filled.Replay, contentDescription = null, tint = AccentViolet)
             Spacer(modifier = Modifier.width(8.dp))
-            Text("Generate Again", color = VioletBright)
+            Text("Generate Again", color = AccentViolet, fontWeight = FontWeight.SemiBold)
         }
     }
 }

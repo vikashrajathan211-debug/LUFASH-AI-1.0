@@ -58,22 +58,52 @@ export function createVideoGenerationHandler({
         return sendJson(res, 200, result);
       }
 
-      if (method === "POST" && pathname === "/api/v1/auth/pin/verify" && adminPinManager) {
+      if (method === "POST" && pathname === "/api/v1/auth/admin/login" && adminPinManager) {
         const clientKey = extractClientKey(req);
         const body = await readJsonBody(req, 16 * 1024);
         const result = await adminPinManager.verifyPin({
-          rawPin: body.pin,
+          rawPin: body.pin ?? body.code,
+          rawAdminName: body.adminName,
+          rawMobileNumber: body.mobileNumber,
           clientKey,
+          requireDetailsIfConfigured: true,
         });
         return sendJson(res, 200, result);
       }
 
-      const authUser = await authenticateRequest(req, { verifyToken, rateLimiter });
+      if (method === "POST" && pathname === "/api/v1/auth/pin/verify" && adminPinManager) {
+        const clientKey = extractClientKey(req);
+        const body = await readJsonBody(req, 16 * 1024);
+        const result = await adminPinManager.verifyPin({
+          rawPin: body.pin ?? body.code,
+          rawAdminName: body.adminName,
+          rawMobileNumber: body.mobileNumber,
+          clientKey,
+          requireDetailsIfConfigured: Boolean(body.adminName || body.mobileNumber),
+        });
+        return sendJson(res, 200, result);
+      }
+
+      const isSessionRevoked = adminPinManager
+        ? (sid) => adminPinManager.isSessionRevoked(sid)
+        : null;
+
+      const authUser = await authenticateRequest(req, { verifyToken, rateLimiter, isSessionRevoked });
+
+      if (method === "POST" && pathname === "/api/v1/auth/admin/logout") {
+        if (adminPinManager && authUser.sessionId) {
+          adminPinManager.revokeSession(authUser.sessionId);
+        }
+        return sendJson(res, 200, { ok: true, revoked: Boolean(authUser.sessionId) });
+      }
 
       if (method === "GET" && pathname === "/api/v1/me") {
-        const owner = isOwnerUser(authUser, { ownerPhone, ownerEmail, activePinVersion });
+        const owner = isOwnerUser(authUser, { ownerPhone, ownerEmail, activePinVersion, isSessionRevoked });
         return sendJson(res, 200, {
           role: owner ? "owner" : "user",
+          isAdmin: owner,
+          adminName: owner && authUser.adminName ? authUser.adminName : "",
+          authMethod: authUser.ownerAuth || (Array.isArray(authUser.signInProviders) ? authUser.signInProviders[0] || "" : ""),
           canGenerate: hasOwnerConfig ? owner : true,
         });
       }
@@ -91,7 +121,7 @@ export function createVideoGenerationHandler({
       }
 
       if (method === "POST" && pathname === "/api/v1/videos/generate") {
-        if (hasOwnerConfig && !isOwnerUser(authUser, { ownerPhone, ownerEmail, activePinVersion })) {
+        if (hasOwnerConfig && !isOwnerUser(authUser, { ownerPhone, ownerEmail, activePinVersion, isSessionRevoked })) {
           throw new ForbiddenError("Not authorised to generate videos.");
         }
         const body = await readJsonBody(req);

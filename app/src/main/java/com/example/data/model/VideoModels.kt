@@ -202,7 +202,10 @@ sealed interface SessionMode {
         val displayName: String,
         val email: String,
         val photoUrl: String?,
-        val phoneNumber: String = ""
+        val phoneNumber: String = "",
+        val isAdmin: Boolean = false,
+        val adminName: String = "",
+        val authMethod: String = ""
     ) : SessionMode
 }
 

@@ -1,5 +1,15 @@
 package com.example.ui.navigation
 
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -17,14 +27,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -48,11 +56,16 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
+import com.example.data.auth.AdminAuthClient
 import com.example.data.auth.attemptAutoSignIn
 import com.example.data.auth.onGoogleSignInClicked
 import com.example.data.auth.signOutUser
 import com.example.data.model.SessionMode
 import com.example.ui.components.CinematicStudioBackground
+import com.example.ui.components.GlassBrushes
+import com.example.ui.components.GlassGradientButton
+import com.example.ui.components.GlassIconBadge
+import com.example.ui.components.isLowPerformanceOrReducedMotion
 import com.example.ui.screens.CreationsScreen
 import com.example.ui.screens.EmailOtpLoginScreen
 import com.example.ui.screens.LoginScreen
@@ -60,10 +73,10 @@ import com.example.ui.screens.PhoneOtpLoginScreen
 import com.example.ui.screens.ProfileSettingsScreen
 import com.example.ui.screens.VideoPreviewScreen
 import com.example.ui.screens.WorkspaceScreen
-import com.example.ui.theme.GoldBright
-import com.example.ui.theme.GoldPrimary
-import com.example.ui.theme.StudioBlack
-import com.example.ui.theme.StudioCharcoal
+import com.example.ui.theme.AccentViolet
+import com.example.ui.theme.GlassBorderCool
+import com.example.ui.theme.GlassPureWhite
+import com.example.ui.theme.TextOnGradient
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.viewmodel.StudioViewModel
@@ -72,6 +85,7 @@ import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import kotlinx.serialization.Serializable
 
@@ -89,6 +103,9 @@ fun AppNavigation() {
 
     var firebaseUser by remember { mutableStateOf(Firebase.auth.currentUser) }
     var customTokenEmail by remember { mutableStateOf("") }
+    var isAdminSession by remember { mutableStateOf(false) }
+    var adminDisplayName by remember { mutableStateOf("") }
+    var sessionAuthMethod by remember { mutableStateOf("") }
     var isGuestMode by remember { mutableStateOf(false) }
     var showPhoneLogin by remember { mutableStateOf(false) }
     var showEmailLogin by remember { mutableStateOf(false) }
@@ -103,6 +120,9 @@ fun AppNavigation() {
                 showEmailLogin = false
             } else {
                 customTokenEmail = ""
+                isAdminSession = false
+                adminDisplayName = ""
+                sessionAuthMethod = ""
             }
         }
         Firebase.auth.addAuthStateListener(listener)
@@ -113,17 +133,25 @@ fun AppNavigation() {
         val user = firebaseUser
         if (user == null) {
             customTokenEmail = ""
-        } else if (!user.email.isNullOrBlank()) {
-            customTokenEmail = user.email.orEmpty()
+            isAdminSession = false
+            adminDisplayName = ""
+            sessionAuthMethod = ""
         } else {
-            customTokenEmail = try {
-                val tokenResult = user.getIdToken(false).await()
-                (tokenResult.claims["email"] as? String).orEmpty()
+            val claims = try {
+                user.getIdToken(false).await().claims
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                ""
+                emptyMap()
             }
+            customTokenEmail = if (!user.email.isNullOrBlank()) {
+                user.email.orEmpty()
+            } else {
+                (claims["email"] as? String).orEmpty()
+            }
+            isAdminSession = AdminAuthClient.hasAdminRoleClaim(claims)
+            adminDisplayName = (claims["admin_name"] as? String).orEmpty()
+            sessionAuthMethod = (claims["owner_auth"] as? String).orEmpty()
         }
     }
 
@@ -142,17 +170,30 @@ fun AppNavigation() {
         }
     }
 
-    val sessionMode: SessionMode = remember(firebaseUser, customTokenEmail, isGuestMode, authRefreshTick) {
+    val sessionMode: SessionMode = remember(
+        firebaseUser,
+        customTokenEmail,
+        isAdminSession,
+        adminDisplayName,
+        sessionAuthMethod,
+        isGuestMode,
+        authRefreshTick
+    ) {
         val user = firebaseUser
         when {
-            user != null -> user.toAuthenticatedSession(fallbackEmail = customTokenEmail)
+            user != null -> user.toAuthenticatedSession(
+                fallbackEmail = customTokenEmail,
+                isAdmin = isAdminSession,
+                adminName = adminDisplayName,
+                authMethod = sessionAuthMethod
+            )
             isGuestMode -> SessionMode.Guest
             else -> SessionMode.Unauthenticated
         }
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        // Persistent live animated studio background behind every screen
+        // Persistent live animated white glass background behind every screen
         CinematicStudioBackground(modifier = Modifier.fillMaxSize())
 
         when (sessionMode) {
@@ -186,6 +227,7 @@ fun AppNavigation() {
                             onGoogleAuthSuccess = {
                                 firebaseUser = Firebase.auth.currentUser
                                 isGuestMode = false
+                                authRefreshTick += 1
                             },
                             onContinueWithMobile = {
                                 showPhoneLogin = true
@@ -195,6 +237,11 @@ fun AppNavigation() {
                             },
                             onContinueAsGuest = {
                                 isGuestMode = true
+                            },
+                            onAdminAuthSuccess = {
+                                firebaseUser = Firebase.auth.currentUser
+                                isGuestMode = false
+                                authRefreshTick += 1
                             }
                         )
                     }
@@ -236,16 +283,25 @@ fun AppNavigation() {
                             if (sessionMode is SessionMode.Guest) {
                                 isGuestMode = false
                             } else {
-                                signOutUser(
-                                    credentialManager = credentialManager,
-                                    scope = scope,
-                                    onSignOutComplete = {
-                                        firebaseUser = null
-                                        isGuestMode = false
-                                        showPhoneLogin = false
-                                        showEmailLogin = false
+                                val wasAdmin = (sessionMode as? SessionMode.Authenticated)?.isAdmin == true
+                                scope.launch {
+                                    if (wasAdmin) {
+                                        AdminAuthClient.revokeAdminSessionOnBackend()
                                     }
-                                )
+                                    signOutUser(
+                                        credentialManager = credentialManager,
+                                        scope = scope,
+                                        onSignOutComplete = {
+                                            firebaseUser = null
+                                            isAdminSession = false
+                                            adminDisplayName = ""
+                                            sessionAuthMethod = ""
+                                            isGuestMode = false
+                                            showPhoneLogin = false
+                                            showEmailLogin = false
+                                        }
+                                    )
+                                }
                             }
                         }
                     )
@@ -263,6 +319,8 @@ private fun MainStudioScaffold(
     onSignInFromGuest: (onSuccess: () -> Unit, onError: (String) -> Unit) -> Unit,
     onSignOut: () -> Unit
 ) {
+    val context = LocalContext.current
+    val reducedMotion = remember(context) { isLowPerformanceOrReducedMotion(context) }
     val navController = rememberNavController()
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -299,7 +357,18 @@ private fun MainStudioScaffold(
         modifier = Modifier.fillMaxSize(),
         containerColor = Color.Transparent,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        snackbarHost = { SnackbarHost(hostState = snackbarHostState) }
+        snackbarHost = {
+            SnackbarHost(hostState = snackbarHostState) { data ->
+                Snackbar(
+                    snackbarData = data,
+                    containerColor = GlassPureWhite.copy(alpha = 0.96f),
+                    contentColor = TextPrimary,
+                    actionColor = AccentViolet,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                )
+            }
+        }
     ) { innerPadding ->
         Box(
             modifier = Modifier
@@ -310,6 +379,66 @@ private fun MainStudioScaffold(
             NavHost(
                 navController = navController,
                 startDestination = WorkspaceRoute,
+                enterTransition = {
+                    if (reducedMotion) {
+                        EnterTransition.None
+                    } else {
+                        fadeIn(tween(240, easing = FastOutSlowInEasing)) +
+                            scaleIn(
+                                animationSpec = tween(260, easing = FastOutSlowInEasing),
+                                initialScale = 0.97f
+                            ) +
+                            slideInHorizontally(
+                                animationSpec = tween(260, easing = FastOutSlowInEasing),
+                                initialOffsetX = { it / 18 }
+                            )
+                    }
+                },
+                exitTransition = {
+                    if (reducedMotion) {
+                        ExitTransition.None
+                    } else {
+                        fadeOut(tween(180, easing = FastOutSlowInEasing)) +
+                            scaleOut(
+                                animationSpec = tween(200, easing = FastOutSlowInEasing),
+                                targetScale = 0.98f
+                            ) +
+                            slideOutHorizontally(
+                                animationSpec = tween(220, easing = FastOutSlowInEasing),
+                                targetOffsetX = { -it / 26 }
+                            )
+                    }
+                },
+                popEnterTransition = {
+                    if (reducedMotion) {
+                        EnterTransition.None
+                    } else {
+                        fadeIn(tween(240, easing = FastOutSlowInEasing)) +
+                            scaleIn(
+                                animationSpec = tween(260, easing = FastOutSlowInEasing),
+                                initialScale = 0.98f
+                            ) +
+                            slideInHorizontally(
+                                animationSpec = tween(240, easing = FastOutSlowInEasing),
+                                initialOffsetX = { -it / 26 }
+                            )
+                    }
+                },
+                popExitTransition = {
+                    if (reducedMotion) {
+                        ExitTransition.None
+                    } else {
+                        fadeOut(tween(180, easing = FastOutSlowInEasing)) +
+                            scaleOut(
+                                animationSpec = tween(200, easing = FastOutSlowInEasing),
+                                targetScale = 0.97f
+                            ) +
+                            slideOutHorizontally(
+                                animationSpec = tween(220, easing = FastOutSlowInEasing),
+                                targetOffsetX = { it / 18 }
+                            )
+                    }
+                },
                 modifier = Modifier
                     .fillMaxSize()
                     .widthIn(max = 760.dp)
@@ -394,28 +523,24 @@ private fun GuestSignInPromptDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = StudioCharcoal,
+        containerColor = GlassPureWhite,
+        shape = RoundedCornerShape(24.dp),
         icon = {
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = GoldBright.copy(alpha = 0.16f),
-                border = BorderStroke(1.dp, GoldBright.copy(alpha = 0.45f))
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Lock,
-                    contentDescription = null,
-                    tint = GoldBright,
-                    modifier = Modifier
-                        .padding(10.dp)
-                        .size(22.dp)
-                )
-            }
+            GlassIconBadge(
+                icon = Icons.Filled.Lock,
+                contentDescription = null,
+                containerSize = 48.dp,
+                iconSize = 24.dp,
+                tint = AccentViolet,
+                gradient = GlassBrushes.iconSoftVioletPink,
+                shape = RoundedCornerShape(16.dp)
+            )
         },
         title = {
             Text(
                 text = "Sign In Required",
                 color = TextPrimary,
-                style = MaterialTheme.typography.titleLarge
+                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
             )
         },
         text = {
@@ -433,19 +558,21 @@ private fun GuestSignInPromptDialog(
             }
         },
         confirmButton = {
-            Button(
+            GlassGradientButton(
                 onClick = onSignInWithGoogle,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = GoldPrimary,
-                    contentColor = StudioBlack
-                ),
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.height(48.dp)
+                height = 48.dp,
+                shape = RoundedCornerShape(14.dp)
             ) {
-                Icon(Icons.Filled.AccountCircle, contentDescription = null, modifier = Modifier.size(18.dp))
+                Icon(
+                    imageVector = Icons.Filled.AccountCircle,
+                    contentDescription = null,
+                    tint = TextOnGradient,
+                    modifier = Modifier.size(18.dp)
+                )
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(
                     text = "Continue with Google",
+                    color = TextOnGradient,
                     style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
                 )
             }
@@ -462,12 +589,18 @@ private fun GuestSignInPromptDialog(
 }
 
 private fun FirebaseUser.toAuthenticatedSession(
-    fallbackEmail: String = ""
+    fallbackEmail: String = "",
+    isAdmin: Boolean = false,
+    adminName: String = "",
+    authMethod: String = ""
 ): SessionMode.Authenticated =
     SessionMode.Authenticated(
         uid = uid,
         displayName = displayName.orEmpty(),
         email = email.orEmpty().ifBlank { fallbackEmail },
         photoUrl = photoUrl?.toString(),
-        phoneNumber = phoneNumber.orEmpty()
+        phoneNumber = phoneNumber.orEmpty(),
+        isAdmin = isAdmin,
+        adminName = adminName,
+        authMethod = authMethod
     )

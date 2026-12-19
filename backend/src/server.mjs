@@ -22,9 +22,10 @@ export function createLufashBackendApp({
   jobStore = new InMemoryJobStore(),
   emailOtpManager = new EmailOtpAuthManager(),
   adminPin = process.env.ADMIN_PIN || "",
+  adminName = process.env.ADMIN_NAME || "",
   ownerPhone = process.env.OWNER_PHONE || "",
   ownerEmail = process.env.OWNER_EMAIL || "",
-  adminPinManager = new AdminPinAuthManager({ adminPin, ownerEmail }),
+  adminPinManager = new AdminPinAuthManager({ adminPin, adminName, ownerPhone, ownerEmail }),
 } = {}) {
   const rateLimiter = new SlidingWindowRateLimiter({
     maxRequests: Number(process.env.RATE_LIMIT_MAX_PER_MIN || 20),

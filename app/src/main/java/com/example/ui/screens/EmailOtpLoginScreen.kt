@@ -58,18 +58,20 @@ import com.example.R
 import com.example.data.auth.EmailOtpAuthClient
 import com.example.data.auth.EmailOtpSendResult
 import com.example.data.auth.EmailOtpVerifyResult
-import com.example.ui.theme.GoldBright
-import com.example.ui.theme.GoldPrimary
+import com.example.ui.components.GlassCard
+import com.example.ui.components.GlassEntrance
+import com.example.ui.components.GlassGradientButton
+import com.example.ui.components.GlassLogoHalo
+import com.example.ui.theme.AccentBlue
+import com.example.ui.theme.AccentViolet
+import com.example.ui.theme.GlassBorderCool
+import com.example.ui.theme.GlassPureWhite
 import com.example.ui.theme.StatusError
 import com.example.ui.theme.StatusErrorContainer
 import com.example.ui.theme.StatusSuccess
 import com.example.ui.theme.StatusSuccessContainer
-import com.example.ui.theme.StudioBlack
-import com.example.ui.theme.StudioBorder
-import com.example.ui.theme.StudioCharcoal
-import com.example.ui.theme.StudioPanel
-import com.example.ui.theme.StudioPanelElevated
 import com.example.ui.theme.TextMuted
+import com.example.ui.theme.TextOnGradient
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import kotlinx.coroutines.delay
@@ -123,27 +125,33 @@ fun EmailOtpLoginScreen(
                 .widthIn(max = 460.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            IconButton(
-                onClick = {
-                    if (isOtpStep && !isLoading) {
-                        isOtpStep = false
-                        otpCode = ""
-                        errorMessage = null
-                        statusMessage = null
-                    } else if (!isLoading) {
-                        onBack()
-                    }
-                },
-                enabled = !isLoading,
-                modifier = Modifier.testTag("email_auth_back_button")
+            Surface(
+                shape = CircleShape,
+                color = GlassPureWhite.copy(alpha = 0.72f),
+                border = BorderStroke(1.dp, GlassBorderCool)
             ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = "Back",
-                    tint = TextPrimary
-                )
+                IconButton(
+                    onClick = {
+                        if (isOtpStep && !isLoading) {
+                            isOtpStep = false
+                            otpCode = ""
+                            errorMessage = null
+                            statusMessage = null
+                        } else if (!isLoading) {
+                            onBack()
+                        }
+                    },
+                    enabled = !isLoading,
+                    modifier = Modifier.testTag("email_auth_back_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "Back",
+                        tint = TextPrimary
+                    )
+                }
             }
-            Spacer(modifier = Modifier.width(4.dp))
+            Spacer(modifier = Modifier.width(12.dp))
             Text(
                 text = "Email Login",
                 style = MaterialTheme.typography.titleLarge,
@@ -153,247 +161,111 @@ fun EmailOtpLoginScreen(
 
         Spacer(modifier = Modifier.height(28.dp))
 
-        Surface(
-            modifier = Modifier
-                .fillMaxWidth()
-                .widthIn(max = 460.dp),
-            shape = RoundedCornerShape(24.dp),
-            color = StudioCharcoal.copy(alpha = 0.90f),
-            border = BorderStroke(1.dp, StudioBorder)
-        ) {
-            Column(
-                modifier = Modifier.padding(24.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
+        GlassEntrance {
+            GlassCard(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 460.dp),
+                shape = RoundedCornerShape(28.dp),
+                showEdgeLight = true,
+                elevation = 18.dp,
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(24.dp)
             ) {
-                Image(
-                    painter = painterResource(id = R.drawable.ic_studio_emblem),
-                    contentDescription = "Lufash AI Logo",
-                    modifier = Modifier
-                        .size(72.dp)
-                        .clip(CircleShape),
-                    contentScale = ContentScale.Fit
-                )
-
-                Text(
-                    text = if (isOtpStep) "Verify Email OTP" else "Sign In with Email",
-                    style = MaterialTheme.typography.headlineSmall,
-                    color = TextPrimary,
-                    textAlign = TextAlign.Center
-                )
-
-                Text(
-                    text = if (isOtpStep) {
-                        "Enter the 6-digit verification code sent to $maskedTarget"
-                    } else {
-                        "Enter your Gmail or email address to receive a 6-digit verification code directly inside Lufash AI."
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = TextSecondary,
-                    textAlign = TextAlign.Center
-                )
-
-                if (!statusMessage.isNullOrBlank()) {
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp),
-                        color = StatusSuccessContainer,
-                        border = BorderStroke(1.dp, StatusSuccess.copy(alpha = 0.45f))
-                    ) {
-                        Text(
-                            text = statusMessage.orEmpty(),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = TextPrimary,
-                            modifier = Modifier.padding(12.dp)
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    GlassLogoHalo(size = 86.dp, animatedRing = true) {
+                        Image(
+                            painter = painterResource(id = R.drawable.ic_studio_emblem),
+                            contentDescription = "Lufash AI Logo",
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clip(CircleShape),
+                            contentScale = ContentScale.Fit
                         )
                     }
-                }
 
-                if (!errorMessage.isNullOrBlank()) {
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp),
-                        color = StatusErrorContainer,
-                        border = BorderStroke(1.dp, StatusError.copy(alpha = 0.45f))
-                    ) {
-                        Text(
-                            text = errorMessage.orEmpty(),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = TextPrimary,
-                            modifier = Modifier.padding(12.dp)
-                        )
-                    }
-                }
-
-                if (!isOtpStep) {
-                    OutlinedTextField(
-                        value = emailInput,
-                        onValueChange = {
-                            emailInput = it
-                            errorMessage = null
-                        },
-                        label = { Text("Gmail or Email Address", color = TextSecondary) },
-                        placeholder = { Text("you@gmail.com", color = TextMuted) },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = GoldPrimary,
-                            unfocusedBorderColor = StudioBorder,
-                            focusedContainerColor = StudioPanel,
-                            unfocusedContainerColor = StudioPanel,
-                            focusedTextColor = TextPrimary,
-                            unfocusedTextColor = TextPrimary,
-                            cursorColor = GoldBright
-                        ),
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("email_address_input")
+                    Text(
+                        text = if (isOtpStep) "Verify Email OTP" else "Sign In with Email",
+                        style = MaterialTheme.typography.headlineSmall,
+                        color = TextPrimary,
+                        textAlign = TextAlign.Center
                     )
 
-                    Button(
-                        onClick = {
-                            errorMessage = null
-                            statusMessage = null
-                            isLoading = true
-                            scope.launch {
-                                when (val result = EmailOtpAuthClient.sendOtp(emailInput)) {
-                                    is EmailOtpSendResult.Sent -> {
-                                        isLoading = false
-                                        otpCode = ""
-                                        maskedTarget = result.maskedEmail
-                                        resendCountdown = result.resendAfterSeconds
-                                        statusMessage = "6-digit verification code sent to ${result.maskedEmail}."
-                                        isOtpStep = true
-                                    }
-
-                                    is EmailOtpSendResult.Failure -> {
-                                        isLoading = false
-                                        if (result.retryAfterSeconds > 0) {
-                                            resendCountdown = result.retryAfterSeconds
-                                        }
-                                        errorMessage = result.message
-                                    }
-                                }
-                            }
-                        },
-                        enabled = !isLoading,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(52.dp)
-                            .testTag("email_continue_button"),
-                        shape = RoundedCornerShape(14.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = GoldPrimary,
-                            contentColor = StudioBlack
-                        )
-                    ) {
-                        if (isLoading) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(20.dp),
-                                color = StudioBlack,
-                                strokeWidth = 2.dp
-                            )
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Text("Sending OTP...")
+                    Text(
+                        text = if (isOtpStep) {
+                            "Enter the 6-digit verification code sent to $maskedTarget"
                         } else {
-                            Text(
-                                text = "Continue",
-                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
-                            )
-                        }
-                    }
-                } else {
-                    OutlinedTextField(
-                        value = otpCode,
-                        onValueChange = { input ->
-                            otpCode = input.filter { it.isDigit() }.take(6)
-                            errorMessage = null
+                            "Enter your Gmail or email address to receive a 6-digit verification code directly inside Lufash AI."
                         },
-                        label = { Text("6-Digit OTP", color = TextSecondary) },
-                        placeholder = { Text("Enter 6-digit code", color = TextMuted) },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = GoldPrimary,
-                            unfocusedBorderColor = StudioBorder,
-                            focusedContainerColor = StudioPanel,
-                            unfocusedContainerColor = StudioPanel,
-                            focusedTextColor = TextPrimary,
-                            unfocusedTextColor = TextPrimary,
-                            cursorColor = GoldBright
-                        ),
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("email_otp_code_input")
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary,
+                        textAlign = TextAlign.Center
                     )
 
-                    Button(
-                        onClick = {
-                            errorMessage = null
-                            statusMessage = null
-                            isLoading = true
-                            scope.launch {
-                                when (val result = EmailOtpAuthClient.verifyOtpAndSignIn(emailInput, otpCode)) {
-                                    is EmailOtpVerifyResult.Success -> {
-                                        isLoading = false
-                                        onAuthSuccess()
-                                    }
-
-                                    is EmailOtpVerifyResult.Failure -> {
-                                        isLoading = false
-                                        errorMessage = result.message
-                                    }
-                                }
-                            }
-                        },
-                        enabled = !isLoading,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(52.dp)
-                            .testTag("email_verify_otp_button"),
-                        shape = RoundedCornerShape(14.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = GoldPrimary,
-                            contentColor = StudioBlack
-                        )
-                    ) {
-                        if (isLoading) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(20.dp),
-                                color = StudioBlack,
-                                strokeWidth = 2.dp
-                            )
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Text("Verifying...")
-                        } else {
-                            Text(
-                                text = "Verify OTP",
-                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
-                            )
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        TextButton(
-                            onClick = {
-                                isOtpStep = false
-                                otpCode = ""
-                                errorMessage = null
-                                statusMessage = null
-                            },
-                            enabled = !isLoading,
-                            modifier = Modifier.height(48.dp)
+                    if (!statusMessage.isNullOrBlank()) {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(14.dp),
+                            color = StatusSuccessContainer,
+                            border = BorderStroke(1.dp, StatusSuccess.copy(alpha = 0.35f))
                         ) {
-                            Text("Change Email", color = TextSecondary)
+                            Text(
+                                text = statusMessage.orEmpty(),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = StatusSuccess,
+                                modifier = Modifier.padding(12.dp)
+                            )
                         }
+                    }
 
-                        OutlinedButton(
+                    if (!errorMessage.isNullOrBlank()) {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(14.dp),
+                            color = StatusErrorContainer,
+                            border = BorderStroke(1.dp, StatusError.copy(alpha = 0.35f))
+                        ) {
+                            Text(
+                                text = errorMessage.orEmpty(),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = StatusError,
+                                modifier = Modifier.padding(12.dp)
+                            )
+                        }
+                    }
+
+                    val fieldColors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = AccentViolet,
+                        unfocusedBorderColor = GlassBorderCool,
+                        focusedContainerColor = GlassPureWhite.copy(alpha = 0.90f),
+                        unfocusedContainerColor = GlassPureWhite.copy(alpha = 0.65f),
+                        focusedTextColor = TextPrimary,
+                        unfocusedTextColor = TextPrimary,
+                        cursorColor = AccentBlue
+                    )
+
+                    if (!isOtpStep) {
+                        OutlinedTextField(
+                            value = emailInput,
+                            onValueChange = {
+                                emailInput = it
+                                errorMessage = null
+                            },
+                            label = { Text("Gmail or Email Address", color = TextSecondary) },
+                            placeholder = { Text("you@gmail.com", color = TextMuted) },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                            colors = fieldColors,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("email_address_input")
+                        )
+
+                        GlassGradientButton(
                             onClick = {
                                 errorMessage = null
                                 statusMessage = null
@@ -405,7 +277,8 @@ fun EmailOtpLoginScreen(
                                             otpCode = ""
                                             maskedTarget = result.maskedEmail
                                             resendCountdown = result.resendAfterSeconds
-                                            statusMessage = "A new 6-digit code was sent to ${result.maskedEmail}."
+                                            statusMessage = "6-digit verification code sent to ${result.maskedEmail}."
+                                            isOtpStep = true
                                         }
 
                                         is EmailOtpSendResult.Failure -> {
@@ -418,20 +291,151 @@ fun EmailOtpLoginScreen(
                                     }
                                 }
                             },
-                            enabled = !isLoading && resendCountdown == 0,
-                            shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(
-                                1.dp,
-                                if (resendCountdown == 0) GoldPrimary.copy(alpha = 0.6f) else StudioBorder
-                            ),
+                            enabled = !isLoading,
+                            height = 52.dp,
+                            showEdgeLight = true,
                             modifier = Modifier
-                                .height(48.dp)
-                                .testTag("email_resend_otp_button")
+                                .fillMaxWidth()
+                                .testTag("email_continue_button")
                         ) {
-                            Text(
-                                text = if (resendCountdown > 0) "Resend in ${resendCountdown}s" else "Resend OTP",
-                                color = if (resendCountdown == 0) GoldBright else TextMuted
-                            )
+                            if (isLoading) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(20.dp),
+                                    color = TextOnGradient,
+                                    strokeWidth = 2.dp
+                                )
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Text("Sending OTP...", color = TextOnGradient)
+                            } else {
+                                Text(
+                                    text = "Continue",
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                    color = TextOnGradient
+                                )
+                            }
+                        }
+                    } else {
+                        OutlinedTextField(
+                            value = otpCode,
+                            onValueChange = { input ->
+                                otpCode = input.filter { it.isDigit() }.take(6)
+                                errorMessage = null
+                            },
+                            label = { Text("6-Digit OTP", color = TextSecondary) },
+                            placeholder = { Text("Enter 6-digit code", color = TextMuted) },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                            colors = fieldColors,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("email_otp_code_input")
+                        )
+
+                        GlassGradientButton(
+                            onClick = {
+                                errorMessage = null
+                                statusMessage = null
+                                isLoading = true
+                                scope.launch {
+                                    when (val result = EmailOtpAuthClient.verifyOtpAndSignIn(emailInput, otpCode)) {
+                                        is EmailOtpVerifyResult.Success -> {
+                                            isLoading = false
+                                            onAuthSuccess()
+                                        }
+
+                                        is EmailOtpVerifyResult.Failure -> {
+                                            isLoading = false
+                                            errorMessage = result.message
+                                        }
+                                    }
+                                }
+                            },
+                            enabled = !isLoading,
+                            height = 52.dp,
+                            showEdgeLight = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("email_verify_otp_button")
+                        ) {
+                            if (isLoading) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(20.dp),
+                                    color = TextOnGradient,
+                                    strokeWidth = 2.dp
+                                )
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Text("Verifying...", color = TextOnGradient)
+                            } else {
+                                Text(
+                                    text = "Verify OTP",
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                    color = TextOnGradient
+                                )
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            TextButton(
+                                onClick = {
+                                    isOtpStep = false
+                                    otpCode = ""
+                                    errorMessage = null
+                                    statusMessage = null
+                                },
+                                enabled = !isLoading,
+                                modifier = Modifier.height(48.dp)
+                            ) {
+                                Text("Change Email", color = TextSecondary)
+                            }
+
+                            OutlinedButton(
+                                onClick = {
+                                    errorMessage = null
+                                    statusMessage = null
+                                    isLoading = true
+                                    scope.launch {
+                                        when (val result = EmailOtpAuthClient.sendOtp(emailInput)) {
+                                            is EmailOtpSendResult.Sent -> {
+                                                isLoading = false
+                                                otpCode = ""
+                                                maskedTarget = result.maskedEmail
+                                                resendCountdown = result.resendAfterSeconds
+                                                statusMessage = "A new 6-digit code was sent to ${result.maskedEmail}."
+                                            }
+
+                                            is EmailOtpSendResult.Failure -> {
+                                                isLoading = false
+                                                if (result.retryAfterSeconds > 0) {
+                                                    resendCountdown = result.retryAfterSeconds
+                                                }
+                                                errorMessage = result.message
+                                            }
+                                        }
+                                    }
+                                },
+                                enabled = !isLoading && resendCountdown == 0,
+                                shape = RoundedCornerShape(14.dp),
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    containerColor = GlassPureWhite.copy(alpha = 0.72f)
+                                ),
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (resendCountdown == 0) AccentViolet.copy(alpha = 0.45f) else GlassBorderCool
+                                ),
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("email_resend_otp_button")
+                            ) {
+                                Text(
+                                    text = if (resendCountdown > 0) "Resend in ${resendCountdown}s" else "Resend OTP",
+                                    color = if (resendCountdown == 0) AccentViolet else TextMuted
+                                )
+                            }
                         }
                     }
                 }

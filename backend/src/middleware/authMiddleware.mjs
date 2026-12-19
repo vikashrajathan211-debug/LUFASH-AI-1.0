@@ -1,4 +1,4 @@
-import { RateLimitError, UnauthorizedError } from "../errors/ErrorHandlingSystem.mjs";
+import { BackendError, RateLimitError, UnauthorizedError } from "../errors/ErrorHandlingSystem.mjs";
 
 export class SlidingWindowRateLimiter {
   constructor({ maxRequests = 20, windowMs = 60_000 } = {}) {
@@ -71,6 +71,8 @@ export function createFirebaseTokenVerifier({
       role: typeof customClaims.role === "string" ? customClaims.role : "",
       ownerAuth: typeof customClaims.owner_auth === "string" ? customClaims.owner_auth : "",
       pinVer: typeof customClaims.pin_ver === "string" ? customClaims.pin_ver : "",
+      sessionId: typeof customClaims.sid === "string" ? customClaims.sid : "",
+      adminName: typeof customClaims.admin_name === "string" ? customClaims.admin_name : "",
       signInProviders: Array.isArray(user.providerUserInfo)
         ? user.providerUserInfo.map((p) => p?.providerId).filter(Boolean)
         : [],
@@ -80,8 +82,11 @@ export function createFirebaseTokenVerifier({
 
 const E164_REGEX = /^\+[1-9]\d{6,14}$/;
 
-export function isOwnerUser(user, { ownerPhone = "", ownerEmail = "", activePinVersion = "" } = {}) {
+export function isOwnerUser(user, { ownerPhone = "", ownerEmail = "", activePinVersion = "", isSessionRevoked = null } = {}) {
   if (!user) return false;
+  if (user.sessionId && typeof isSessionRevoked === "function" && isSessionRevoked(user.sessionId)) {
+    return false;
+  }
   const cleanPhone = String(ownerPhone || "").trim();
   if (cleanPhone && E164_REGEX.test(cleanPhone) && user.phoneNumber === cleanPhone) {
     return true;
@@ -109,7 +114,7 @@ export function isOwnerUser(user, { ownerPhone = "", ownerEmail = "", activePinV
   return false;
 }
 
-export async function authenticateRequest(req, { verifyToken, rateLimiter } = {}) {
+export async function authenticateRequest(req, { verifyToken, rateLimiter, isSessionRevoked = null } = {}) {
   const authHeader = req.headers?.authorization || req.headers?.Authorization || "";
   if (typeof authHeader !== "string" || !authHeader.startsWith("Bearer ")) {
     throw new UnauthorizedError("Authorization Bearer token is required.");
@@ -119,6 +124,12 @@ export async function authenticateRequest(req, { verifyToken, rateLimiter } = {}
   const user = await verifyToken(token);
   if (!user?.uid) {
     throw new UnauthorizedError("Authenticated user ID missing.");
+  }
+  if (user.sessionId && typeof isSessionRevoked === "function" && isSessionRevoked(user.sessionId)) {
+    throw new BackendError("Administrator session has been revoked. Please sign in again.", {
+      statusCode: 401,
+      code: "SESSION_REVOKED",
+    });
   }
 
   if (rateLimiter) {

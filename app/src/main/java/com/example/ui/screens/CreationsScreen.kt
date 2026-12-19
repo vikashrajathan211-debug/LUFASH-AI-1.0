@@ -31,8 +31,6 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -48,6 +46,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -59,19 +58,23 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.model.GenerationMode
 import com.example.data.model.VideoCreation
+import com.example.ui.components.GlassBrushes
+import com.example.ui.components.GlassCard
+import com.example.ui.components.GlassEntrance
+import com.example.ui.components.GlassGradientButton
+import com.example.ui.components.GlassIconBadge
 import com.example.ui.permissions.rememberProtectedVideoDownload
-import com.example.ui.theme.AmberRim
+import com.example.ui.theme.AccentBlue
+import com.example.ui.theme.AccentLavender
+import com.example.ui.theme.AccentPink
+import com.example.ui.theme.AccentViolet
+import com.example.ui.theme.GlassMistRose
+import com.example.ui.theme.GlassPureWhite
 import com.example.ui.theme.StatusError
-import com.example.ui.theme.StudioBlack
-import com.example.ui.theme.StudioBorder
-import com.example.ui.theme.StudioCharcoal
-import com.example.ui.theme.StudioPanel
-import com.example.ui.theme.StudioPanelElevated
+import com.example.ui.theme.StatusErrorContainer
+import com.example.ui.theme.TextOnGradient
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
-import com.example.ui.theme.VioletBright
-import com.example.ui.theme.VioletContainer
-import com.example.ui.theme.VioletPrimary
 import com.example.ui.viewmodel.CreationsUiState
 import com.example.ui.viewmodel.StudioViewModel
 
@@ -93,7 +96,8 @@ fun CreationsScreen(
     pendingDelete?.let { creation ->
         AlertDialog(
             onDismissRequest = { pendingDelete = null },
-            containerColor = StudioCharcoal,
+            containerColor = GlassPureWhite,
+            shape = RoundedCornerShape(24.dp),
             title = { Text("Delete Project?", color = TextPrimary) },
             text = {
                 Text(
@@ -106,13 +110,17 @@ fun CreationsScreen(
                     onClick = {
                         viewModel.deleteCreation(context, creation)
                         pendingDelete = null
-                    }
+                    },
+                    modifier = Modifier.height(48.dp)
                 ) {
-                    Text("Delete", color = StatusError)
+                    Text("Delete", color = StatusError, fontWeight = FontWeight.SemiBold)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { pendingDelete = null }) {
+                TextButton(
+                    onClick = { pendingDelete = null },
+                    modifier = Modifier.height(48.dp)
+                ) {
                     Text("Cancel", color = TextSecondary)
                 }
             }
@@ -123,23 +131,27 @@ fun CreationsScreen(
         modifier = Modifier
             .fillMaxSize()
             .windowInsetsPadding(WindowInsets.safeDrawing),
-        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
+        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 IconButton(
                     onClick = onBack,
                     modifier = Modifier.testTag("creations_back_button")
                 ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                    GlassIconBadge(
+                        icon = Icons.AutoMirrored.Filled.ArrowBack,
                         contentDescription = "Back to Studio",
-                        tint = TextPrimary
+                        containerSize = 38.dp,
+                        iconSize = 20.dp,
+                        tint = TextPrimary,
+                        gradient = GlassBrushes.cardSheen,
+                        shape = CircleShape
                     )
                 }
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -160,79 +172,89 @@ fun CreationsScreen(
         when (creationsState) {
             CreationsUiState.GuestLocked -> {
                 item {
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(22.dp),
-                        color = StudioCharcoal,
-                        border = BorderStroke(1.dp, AmberRim.copy(alpha = 0.4f))
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(24.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(14.dp)
+                    GlassEntrance {
+                        GlassCard(
+                            shape = RoundedCornerShape(24.dp),
+                            borderBrush = Brush.linearGradient(
+                                listOf(
+                                    GlassPureWhite,
+                                    AccentPink.copy(alpha = 0.36f),
+                                    AccentLavender.copy(alpha = 0.28f)
+                                )
+                            ),
+                            contentPadding = PaddingValues(22.dp)
                         ) {
-                            Image(
-                                painter = painterResource(id = R.drawable.img_empty_creations),
-                                contentDescription = "Locked Guest Library",
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(170.dp)
-                                    .clip(RoundedCornerShape(16.dp)),
-                                contentScale = ContentScale.Crop,
-                                alpha = 0.7f
-                            )
-                            Surface(
-                                shape = CircleShape,
-                                color = AmberRim.copy(alpha = 0.14f)
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(14.dp)
                             ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                Image(
+                                    painter = painterResource(id = R.drawable.img_empty_creations),
+                                    contentDescription = "Locked Guest Library",
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(170.dp)
+                                        .clip(RoundedCornerShape(16.dp)),
+                                    contentScale = ContentScale.Crop,
+                                    alpha = 0.85f
+                                )
+                                Surface(
+                                    shape = CircleShape,
+                                    color = GlassMistRose,
+                                    border = BorderStroke(1.dp, AccentPink.copy(alpha = 0.32f))
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Lock,
+                                            contentDescription = null,
+                                            tint = AccentPink,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                        Text(
+                                            text = "GUEST MODE RESTRICTION",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                            color = AccentPink
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = "Sign in to access saved creations",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    color = TextPrimary,
+                                    textAlign = TextAlign.Center
+                                )
+                                Text(
+                                    text = "Guest accounts can preview the studio interface, but personal cloud video libraries and private projects require Google authentication.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = TextSecondary,
+                                    textAlign = TextAlign.Center
+                                )
+                                GlassGradientButton(
+                                    onClick = { onRequestSignIn("My Creations Library") },
+                                    height = 52.dp,
+                                    shape = RoundedCornerShape(16.dp),
+                                    showEdgeLight = true,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("creations_guest_signin_button")
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Filled.Lock,
+                                        imageVector = Icons.Filled.AccountCircle,
                                         contentDescription = null,
-                                        tint = AmberRim,
-                                        modifier = Modifier.size(16.dp)
+                                        tint = TextOnGradient,
+                                        modifier = Modifier.size(19.dp)
                                     )
+                                    Spacer(modifier = Modifier.width(8.dp))
                                     Text(
-                                        text = "GUEST MODE RESTRICTION",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = AmberRim
+                                        text = "Continue with Google",
+                                        color = TextOnGradient,
+                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
                                     )
                                 }
-                            }
-                            Text(
-                                text = "Sign in to access saved creations",
-                                style = MaterialTheme.typography.titleLarge,
-                                color = TextPrimary,
-                                textAlign = TextAlign.Center
-                            )
-                            Text(
-                                text = "Guest accounts can preview the studio interface, but personal cloud video libraries and private projects require Google authentication.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = TextSecondary,
-                                textAlign = TextAlign.Center
-                            )
-                            Button(
-                                onClick = { onRequestSignIn("My Creations Library") },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(50.dp)
-                                    .testTag("creations_guest_signin_button"),
-                                shape = RoundedCornerShape(14.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = VioletPrimary,
-                                    contentColor = StudioBlack
-                                )
-                            ) {
-                                Icon(Icons.Filled.AccountCircle, contentDescription = null)
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = "Continue with Google",
-                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
-                                )
                             }
                         }
                     }
@@ -247,7 +269,7 @@ fun CreationsScreen(
                             .height(220.dp),
                         contentAlignment = Alignment.Center
                     ) {
-                        CircularProgressIndicator(color = VioletPrimary)
+                        CircularProgressIndicator(color = AccentViolet)
                     }
                 }
             }
@@ -257,11 +279,12 @@ fun CreationsScreen(
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(16.dp),
-                        color = MaterialTheme.colorScheme.errorContainer
+                        color = StatusErrorContainer,
+                        border = BorderStroke(1.dp, StatusError.copy(alpha = 0.30f))
                     ) {
                         Text(
                             text = creationsState.message,
-                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            color = StatusError,
                             style = MaterialTheme.typography.bodyMedium,
                             modifier = Modifier.padding(16.dp)
                         )
@@ -273,47 +296,48 @@ fun CreationsScreen(
                 val items = creationsState.items
                 if (items.isEmpty()) {
                     item {
-                        Surface(
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(22.dp),
-                            color = StudioCharcoal,
-                            border = BorderStroke(1.dp, StudioBorder)
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(24.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                        GlassEntrance {
+                            GlassCard(
+                                shape = RoundedCornerShape(24.dp),
+                                contentPadding = PaddingValues(22.dp)
                             ) {
-                                Image(
-                                    painter = painterResource(id = R.drawable.img_empty_creations),
-                                    contentDescription = "Empty Video Library",
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(170.dp)
-                                        .clip(RoundedCornerShape(16.dp)),
-                                    contentScale = ContentScale.Crop
-                                )
-                                Text(
-                                    text = "Your studio reel is empty",
-                                    style = MaterialTheme.typography.titleLarge,
-                                    color = TextPrimary
-                                )
-                                Text(
-                                    text = "Generated videos saved from the preview player will appear here for playback and MP4 export.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = TextSecondary,
-                                    textAlign = TextAlign.Center
-                                )
-                                Button(
-                                    onClick = onGoToCreate,
-                                    shape = RoundedCornerShape(14.dp),
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = VioletPrimary,
-                                        contentColor = StudioBlack
-                                    ),
-                                    modifier = Modifier.height(48.dp)
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
-                                    Text("Open Generation Studio")
+                                    Image(
+                                        painter = painterResource(id = R.drawable.img_empty_creations),
+                                        contentDescription = "Empty Video Library",
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(170.dp)
+                                            .clip(RoundedCornerShape(16.dp)),
+                                        contentScale = ContentScale.Crop
+                                    )
+                                    Text(
+                                        text = "Your studio reel is empty",
+                                        style = MaterialTheme.typography.titleLarge,
+                                        color = TextPrimary
+                                    )
+                                    Text(
+                                        text = "Generated videos saved from the preview player will appear here for playback and MP4 export.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = TextSecondary,
+                                        textAlign = TextAlign.Center
+                                    )
+                                    GlassGradientButton(
+                                        onClick = onGoToCreate,
+                                        shape = RoundedCornerShape(16.dp),
+                                        height = 50.dp,
+                                        showEdgeLight = true,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(
+                                            text = "Open Generation Studio",
+                                            color = TextOnGradient,
+                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -340,118 +364,127 @@ private fun CreationLibraryCard(
     onDownload: () -> Unit,
     onDelete: () -> Unit
 ) {
-    Surface(
+    GlassCard(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
+            .clip(RoundedCornerShape(22.dp))
             .clickable(onClick = onPreview),
-        shape = RoundedCornerShape(18.dp),
-        color = StudioPanel,
-        border = BorderStroke(1.dp, StudioBorder)
+        shape = RoundedCornerShape(22.dp),
+        contentPadding = PaddingValues(0.dp),
+        elevation = 14.dp
     ) {
-        Column {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(165.dp)
-                    .background(StudioPanelElevated),
-                contentAlignment = Alignment.Center
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(168.dp)
+                .background(
+                    Brush.linearGradient(
+                        listOf(
+                            AccentBlue.copy(alpha = 0.14f),
+                            AccentViolet.copy(alpha = 0.14f),
+                            AccentPink.copy(alpha = 0.10f)
+                        )
+                    )
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            Image(
+                painter = painterResource(id = R.drawable.img_empty_creations),
+                contentDescription = creation.title,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop,
+                alpha = 0.72f
+            )
+            Surface(
+                shape = CircleShape,
+                color = GlassPureWhite.copy(alpha = 0.90f),
+                border = BorderStroke(1.5.dp, GlassBrushes.secondaryAccent),
+                shadowElevation = 6.dp
             ) {
-                Image(
-                    painter = painterResource(id = R.drawable.img_empty_creations),
-                    contentDescription = creation.title,
-                    modifier = Modifier.fillMaxSize(),
-                    contentScale = ContentScale.Crop,
-                    alpha = 0.45f
+                Icon(
+                    imageVector = Icons.Filled.PlayArrow,
+                    contentDescription = "Preview Video",
+                    tint = AccentViolet,
+                    modifier = Modifier
+                        .padding(12.dp)
+                        .size(28.dp)
                 )
-                Surface(
-                    shape = CircleShape,
-                    color = StudioBlack.copy(alpha = 0.8f),
-                    border = BorderStroke(1.dp, VioletPrimary)
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.PlayArrow,
-                        contentDescription = "Preview Video",
-                        tint = VioletBright,
-                        modifier = Modifier
-                            .padding(12.dp)
-                            .size(28.dp)
-                    )
-                }
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = StudioBlack.copy(alpha = 0.82f),
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(12.dp)
-                ) {
-                    Text(
-                        text = GenerationMode.safeValueOf(creation.mode).shortTitle.uppercase(),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = VioletBright,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                    )
-                }
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = StudioBlack.copy(alpha = 0.82f),
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(12.dp)
-                ) {
-                    Text(
-                        text = "${creation.durationSeconds}s · ${creation.aspectRatio} · ${creation.resolution}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = TextPrimary,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                    )
-                }
+            }
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = GlassPureWhite.copy(alpha = 0.88f),
+                border = BorderStroke(1.dp, GlassPureWhite),
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(12.dp)
+            ) {
+                Text(
+                    text = GenerationMode.safeValueOf(creation.mode).shortTitle.uppercase(),
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                    color = AccentViolet,
+                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                )
+            }
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = GlassPureWhite.copy(alpha = 0.88f),
+                border = BorderStroke(1.dp, GlassPureWhite),
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(12.dp)
+            ) {
+                Text(
+                    text = "${creation.durationSeconds}s · ${creation.aspectRatio} · ${creation.resolution}",
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                    color = TextPrimary,
+                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                )
+            }
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(
+                    text = creation.title.ifBlank { "Untitled Video" },
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = creation.prompt,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
 
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Text(
-                        text = creation.title.ifBlank { "Untitled Video" },
-                        style = MaterialTheme.typography.titleMedium,
-                        color = TextPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = creation.prompt,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = TextSecondary,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
+            Row {
+                IconButton(onClick = onDownload) {
+                    Icon(
+                        imageVector = Icons.Filled.Download,
+                        contentDescription = "Download ${creation.title}",
+                        tint = AccentBlue,
+                        modifier = Modifier.size(22.dp)
                     )
                 }
-
-                Row {
-                    IconButton(onClick = onDownload) {
-                        Icon(
-                            imageVector = Icons.Filled.Download,
-                            contentDescription = "Download ${creation.title}",
-                            tint = VioletBright,
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
-                    IconButton(onClick = onDelete) {
-                        Icon(
-                            imageVector = Icons.Filled.DeleteOutline,
-                            contentDescription = "Delete ${creation.title}",
-                            tint = StatusError,
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
+                IconButton(onClick = onDelete) {
+                    Icon(
+                        imageVector = Icons.Filled.DeleteOutline,
+                        contentDescription = "Delete ${creation.title}",
+                        tint = StatusError,
+                        modifier = Modifier.size(22.dp)
+                    )
                 }
             }
         }
