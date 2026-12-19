@@ -361,7 +361,7 @@ const LENSES = [
 function buildLensSvg(fov) {
   const ns = 'http://www.w3.org/2000/svg';
   const cx = 50, cy = 46, r = 34;
-  const a1 = (90 - fov / 2) * Math.PI / 180, a2 = (90 + fov / 2) * Math.PI / 180;
+  const a1 = (90 - fov / 2) * Math.PI / 180;
   const x1 = cx - r * Math.cos(a1), y1 = cy - r * Math.sin(a1);
   const x2 = cx + r * Math.cos(a1), y2 = cy - r * Math.sin(a1);
   const svg = document.createElementNS(ns, 'svg');
