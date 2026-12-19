@@ -135,7 +135,7 @@ export class JobQueueManager {
       }
 
       if (remoteStatus === JOB_STATUS.COMPLETED) {
-        const videoBytes = await this.modelAdapter.downloadRemoteVideo(job.remoteJobId);
+        const videoBytes = await this.modelAdapter.downloadRemoteVideo(job.remoteJobId, remote.videoUrl);
         const saved = await this.videoOutputManager.savePrivateVideoOutput({
           userId,
           jobId,

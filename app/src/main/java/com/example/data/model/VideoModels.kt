@@ -150,6 +150,27 @@ data class ModeDraftState(
     val referenceImages: List<ReferenceImageItem> = emptyList()
 )
 
+enum class CinemaLens(
+    val mm: String,
+    val label: String,
+    val description: String,
+    val fovDegrees: Float
+) {
+    MM_14("14", "14mm", "Ultra-wide — vast landscapes, tight interiors", 114f),
+    MM_24("24", "24mm", "Wide — establishing shots with subject", 84f),
+    MM_35("35", "35mm", "Director's lens — natural, most scenes", 63f),
+    MM_50("50", "50mm", "Standard — sees like the human eye", 46f),
+    MM_85("85", "85mm", "Portrait — close-ups, soft bokeh", 28f),
+    MM_135("135", "135mm", "Telephoto — distant, compressed look", 18f);
+
+    companion object {
+        val SUPPORTED_MM: Set<String> = entries.map { it.mm }.toSet()
+
+        fun safeFromMm(raw: String?): CinemaLens =
+            entries.firstOrNull { it.mm == raw?.trim() } ?: MM_35
+    }
+}
+
 data class VideoGenerationRequest(
     val mode: GenerationMode,
     val prompt: String,
@@ -166,7 +187,10 @@ data class VideoGenerationRequest(
     val firstFrameUri: String?,
     val lastFrameUri: String?,
     val referenceImages: List<ReferenceImageItem>,
-    val engineId: String
+    val engineId: String,
+    val cinemaMode: Boolean = false,
+    val lensMm: String? = null,
+    val characterLock: Boolean = mode == GenerationMode.CHARACTER_REFERENCE
 )
 
 sealed interface SessionMode {

@@ -11,6 +11,7 @@ export const SUPPORTED_MODES = Object.freeze([
 export const SUPPORTED_DURATIONS = Object.freeze([5, 6, 8, 10]);
 export const SUPPORTED_ASPECT_RATIOS = Object.freeze(["16:9", "9:16", "1:1"]);
 export const SUPPORTED_QUALITIES = Object.freeze(["720p", "1080p"]);
+export const SUPPORTED_LENSES = Object.freeze(["14", "24", "35", "50", "85", "135"]);
 export const LUFASH_MODEL_ID = "lufash_1_0";
 export const LUFASH_MODEL_NAME = "Lufash 1.0";
 
@@ -93,6 +94,19 @@ export class GenerationRequestManager {
       throw new ValidationError(`${mode} requires at least one reference image.`);
     }
 
+    const cinemaMode = Boolean(rawPayload.cinemaMode);
+    let lensMm = null;
+    if (cinemaMode) {
+      const candidateLens = rawPayload.lensMm != null ? String(rawPayload.lensMm).trim() : "";
+      if (!SUPPORTED_LENSES.includes(candidateLens)) {
+        throw new ValidationError(
+          `Unsupported cinema lens "${candidateLens || "empty"}". Choose one of: ${SUPPORTED_LENSES.join(", ")}mm.`
+        );
+      }
+      lensMm = candidateLens;
+    }
+    const characterLock = Boolean(rawPayload.characterLock) || mode === "CHARACTER_REFERENCE";
+
     return {
       userId: userId || "",
       mode,
@@ -107,6 +121,9 @@ export class GenerationRequestManager {
       firstFrame: firstFrameRef,
       lastFrame: lastFrameRef,
       referenceImages,
+      cinemaMode,
+      lensMm,
+      characterLock,
     };
   }
 }

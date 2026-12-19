@@ -398,3 +398,163 @@ test("Email OTP sends 6-digit code, enforces cooldown/expiry/attempts, and mints
   assert.equal(expiredRes.json.error.code, "OTP_EXPIRED");
 });
 
+test("Cinema Mode validates supported lens focal lengths and forwards settings to GPU adapter", async () => {
+  let capturedPayload = null;
+  const mockFetch = async (url, init) => {
+    if (url.endsWith("/v1/lufash/generate")) {
+      capturedPayload = JSON.parse(init.body);
+      return new Response(JSON.stringify({ remoteJobId: "gpu_cinema_1", status: "PROCESSING" }), {
+        status: 202,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+    return new Response("Not found", { status: 404 });
+  };
+
+  const { handler } = createLufashBackendApp({
+    storageRoot: tempDir,
+    verifyToken: mockVerifyToken,
+    gpuAdapter: new GpuModelServerAdapter({
+      serverUrl: "https://gpu.lufash.internal",
+      apiKey: "server-secret",
+      fetchImpl: mockFetch,
+    }),
+  });
+
+  const invalidLens = await invokeHandler(handler, {
+    method: "POST",
+    url: "/api/v1/videos/generate",
+    headers: { authorization: "Bearer alice-token" },
+    body: {
+      mode: "TEXT_TO_VIDEO",
+      originalPrompt: "Moody street shot at dusk",
+      durationSeconds: 8,
+      aspectRatio: "16:9",
+      resolution: "1080p",
+      model: "lufash_1_0",
+      cinemaMode: true,
+      lensMm: "99",
+    },
+  });
+  assert.equal(invalidLens.statusCode, 400);
+
+  const validCinema = await invokeHandler(handler, {
+    method: "POST",
+    url: "/api/v1/videos/generate",
+    headers: { authorization: "Bearer alice-token" },
+    body: {
+      mode: "TEXT_TO_VIDEO",
+      originalPrompt: "Moody street shot at dusk",
+      durationSeconds: 8,
+      aspectRatio: "16:9",
+      resolution: "1080p",
+      model: "lufash_1_0",
+      cinemaMode: true,
+      lensMm: "85",
+      characterLock: false,
+    },
+  });
+  assert.equal(validCinema.statusCode, 202);
+  assert.equal(capturedPayload.cinemaMode, true);
+  assert.equal(capturedPayload.lensMm, "85");
+  assert.equal(capturedPayload.characterLock, false);
+});
+
+test("HiggsfieldVideoAdapter routes identity-locked modes to Soul and validates remote video URL", async () => {
+  const { HiggsfieldVideoAdapter } = await import("../src/adapters/ProviderAdapters.mjs");
+  const fakeMp4 = Buffer.concat([Buffer.from("ftypisom"), Buffer.alloc(1500, 0x22)]);
+  let lastUrl = "";
+  let lastBody = null;
+
+  const adapter = new HiggsfieldVideoAdapter({
+    apiKeyId: "hf_id",
+    apiKeySecret: "hf_secret",
+    fetchImpl: async (url, init) => {
+      lastUrl = url;
+      if (url.endsWith("/soul/v2/standard") || url.endsWith("/cinema-studio/4.0")) {
+        lastBody = JSON.parse(init.body);
+        return new Response(JSON.stringify({ request_id: "hf_req_1" }), { status: 202 });
+      }
+      if (url.endsWith("/requests/hf_req_1/status")) {
+        return new Response(
+          JSON.stringify({
+            status: "completed",
+            output: { video: { url: "https://cdn.higgsfield.ai/videos/out.mp4" } },
+          }),
+          { status: 200 }
+        );
+      }
+      if (url === "https://cdn.higgsfield.ai/videos/out.mp4") {
+        return new Response(fakeMp4, { status: 200 });
+      }
+      return new Response("Not found", { status: 404 });
+    },
+  });
+
+  assert.equal(adapter.isConfigured, true);
+  const sub = await adapter.submitGeneration({
+    mode: "CHARACTER_REFERENCE",
+    characterLock: true,
+    prompt: "Portrait in soft rain",
+    resolution: "1080p",
+    aspectRatio: "9:16",
+    durationSeconds: 8,
+    cinemaMode: true,
+    lensMm: "85",
+    referenceImages: [{ mimeType: "image/jpeg", base64: FAKE_VALID_JPEG }],
+  });
+  assert.equal(sub.remoteJobId, "hf_req_1");
+  assert.equal(lastUrl, "https://api.higgsfield.ai/higgsfield-ai/soul/v2/standard");
+  assert.equal(lastBody.lens_mm, 85);
+  assert.equal(lastBody.reference_images.length, 1);
+
+  const st = await adapter.fetchJobStatus("hf_req_1");
+  assert.equal(st.status, "COMPLETED");
+  const bytes = await adapter.fetchVideoOutput("hf_req_1", st.videoUrl);
+  assert.equal(bytes.byteLength, fakeMp4.byteLength);
+});
+
+test("WanVideoAdapter enforces safe workspace ID and blocks disallowed download URLs", async () => {
+  const { WanVideoAdapter, validateSafeHttpUrl } = await import("../src/adapters/ProviderAdapters.mjs");
+
+  const invalidWs = new WanVideoAdapter({
+    apiKey: "dash_key",
+    workspaceId: "bad.host/evil",
+    region: "cn-beijing",
+  });
+  assert.equal(invalidWs.isConfigured, false);
+
+  const wan = new WanVideoAdapter({
+    apiKey: "dash_key",
+    workspaceId: "ws-12345",
+    region: "ap-southeast-1",
+    fetchImpl: async (url, init) => {
+      if (url.includes("/video-synthesis")) {
+        const body = JSON.parse(init.body);
+        assert.equal(body.model, "wan2.7-r2v");
+        return new Response(JSON.stringify({ output: { task_id: "wan_job_7" } }), { status: 202 });
+      }
+      return new Response("Not found", { status: 404 });
+    },
+  });
+  assert.equal(wan.isConfigured, true);
+  assert.equal(wan.baseHost, "https://ws-12345.ap-southeast-1.maas.aliyuncs.com");
+
+  const res = await wan.submitGeneration({
+    mode: "CHARACTER_REFERENCE",
+    characterLock: true,
+    prompt: "Walk through sunlit corridor",
+    resolution: "720p",
+    aspectRatio: "16:9",
+    durationSeconds: 5,
+    referenceImages: [{ mimeType: "image/jpeg", base64: FAKE_VALID_JPEG }],
+  });
+  assert.equal(res.remoteJobId, "wan_job_7");
+
+  assert.throws(() => validateSafeHttpUrl("http://169.254.169.254/latest/meta-data"));
+  assert.throws(() => validateSafeHttpUrl("javascript:alert(1)"));
+  assert.equal(validateSafeHttpUrl("https://cdn.example.com/v.mp4"), "https://cdn.example.com/v.mp4");
+});
+
+
+

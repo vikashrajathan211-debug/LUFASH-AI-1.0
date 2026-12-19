@@ -1,0 +1,52 @@
+// android/app/build.gradle
+// LUFASH AI — runs locally on the phone's own processor (WebView-based app shell).
+// Minimum Android 10 (API 29). RAM is not something Android lets an app enforce by itself —
+// Android has no public API to block install by RAM — so this file does the two things that
+// actually work: (1) tells the Play Store / installers the device needs real hardware via
+// <uses-feature>, and (2) the MainActivity.kt below checks RAM at launch and shows a clear
+// message on devices under 6 GB instead of installing silently and running badly.
+
+plugins {
+    id 'com.android.application'
+    id 'com.google.gms.google-services'
+}
+
+android {
+    namespace 'com.lufash.ai'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId "com.lufash.ai"
+        minSdk 29        // Android 10
+        targetSdk 34
+        versionCode 1
+        versionName "1.0"
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+        debug {
+            minifyEnabled false
+            applicationIdSuffix ".debug"
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    kotlinOptions { jvmTarget = "17" }
+
+    buildFeatures { viewBinding true }
+}
+
+dependencies {
+    implementation platform('com.google.firebase:firebase-bom:33.1.0')
+    implementation 'com.google.firebase:firebase-auth-ktx'
+    implementation 'androidx.webkit:webkit:1.11.0'
+    implementation 'androidx.core:core-ktx:1.13.1'
+    implementation 'androidx.appcompat:appcompat:1.7.0'
+}

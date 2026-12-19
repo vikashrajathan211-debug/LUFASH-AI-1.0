@@ -145,7 +145,7 @@ jobs:
           fi
 
       - name: Run Android Unit Tests
-        run: ./gradlew ":${{ steps.detect.outputs.app_module_gradle }}:testDebugUnitTest" --tests "com.example.PhoneAuthHelperTest" --tests "com.example.AppPermissionHelperTest" --tests "com.example.ExampleUnitTest" --no-daemon
+        run: ./gradlew ":${{ steps.detect.outputs.app_module_gradle }}:testDebugUnitTest" --tests "com.example.PhoneAuthHelperTest" --tests "com.example.AppPermissionHelperTest" --tests "com.example.DeviceCompatibilityHelperTest" --tests "com.example.ExampleUnitTest" --no-daemon
 
       - name: Build Debug APK
         env:

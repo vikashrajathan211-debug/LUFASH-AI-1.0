@@ -15,6 +15,7 @@ import com.example.data.ai.LufashPrivateVideoEngine
 import com.example.data.ai.PromptDirectorRepository
 import com.example.data.ai.VideoEngineRegistry
 import com.example.data.backend.JobQueueManager
+import com.example.data.model.CinemaLens
 import com.example.data.model.GenerationMode
 import com.example.data.model.JobStatus
 import com.example.data.model.ModeDraftState
@@ -58,7 +59,10 @@ data class StudioWorkspaceState(
     val resolution: VideoResolution = VideoResolution.RES_720P,
     val quality: VideoQuality = VideoQuality.CINEMATIC,
     val selectedEngineId: String = LufashPrivateVideoEngine.ENGINE_ID,
-    val availableEngines: List<EngineInfo> = emptyList()
+    val availableEngines: List<EngineInfo> = emptyList(),
+    val cinemaMode: Boolean = false,
+    val cinemaLens: CinemaLens = CinemaLens.MM_35,
+    val cinemaModeAutoSuggested: Boolean = false
 ) {
     private val currentDraft: ModeDraftState
         get() = modeDrafts[mode] ?: ModeDraftState()
@@ -210,13 +214,28 @@ class StudioViewModel(
 
     fun selectMode(mode: GenerationMode) {
         _workspace.update { current ->
-            current.copy(mode = mode)
+            val shouldSuggestCinema = mode == GenerationMode.CHARACTER_REFERENCE &&
+                !current.cinemaMode &&
+                !current.cinemaModeAutoSuggested
+            current.copy(
+                mode = mode,
+                cinemaMode = if (shouldSuggestCinema) true else current.cinemaMode,
+                cinemaModeAutoSuggested = current.cinemaModeAutoSuggested || shouldSuggestCinema
+            )
         }
         if (_generationState.value is GenerationUiState.Error ||
             _generationState.value is GenerationUiState.ConfigurationRequired
         ) {
             _generationState.value = GenerationUiState.Idle
         }
+    }
+
+    fun toggleCinemaMode(enabled: Boolean) {
+        _workspace.update { it.copy(cinemaMode = enabled) }
+    }
+
+    fun selectCinemaLens(lens: CinemaLens) {
+        _workspace.update { it.copy(cinemaLens = lens) }
     }
 
     fun updateTitle(value: String) {
@@ -474,13 +493,17 @@ class StudioViewModel(
         val w = _workspace.value
         val engine = engineRegistry.getEngine(w.selectedEngineId)
 
+        val effectiveCameraMovement = w.cameraMovement.trim().ifBlank {
+            if (w.cinemaMode) "${w.cinemaLens.label} Cinema Lens" else ""
+        }
+
         val request = VideoGenerationRequest(
             mode = w.mode,
             prompt = w.prompt.trim(),
             originalPrompt = w.prompt.trim(),
             enhancedPrompt = null,
             negativePrompt = w.negativePrompt.trim(),
-            cameraMovement = w.cameraMovement.trim(),
+            cameraMovement = effectiveCameraMovement,
             characterMovement = w.characterMovement.trim(),
             lightingStyle = w.lightingStyle.trim(),
             durationSeconds = w.durationSeconds,
@@ -490,7 +513,10 @@ class StudioViewModel(
             firstFrameUri = w.firstFrameUri,
             lastFrameUri = w.lastFrameUri,
             referenceImages = w.referenceImages,
-            engineId = w.selectedEngineId
+            engineId = w.selectedEngineId,
+            cinemaMode = w.cinemaMode,
+            lensMm = if (w.cinemaMode) w.cinemaLens.mm else null,
+            characterLock = w.mode == GenerationMode.CHARACTER_REFERENCE
         )
 
         if (!engine.info.isConfigured) {

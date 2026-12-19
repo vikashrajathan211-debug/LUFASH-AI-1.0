@@ -49,6 +49,9 @@ export class LufashModelAdapter {
       durationSeconds: normalizedRequest.durationSeconds,
       aspectRatio: normalizedRequest.aspectRatio,
       resolution: normalizedRequest.resolution,
+      cinemaMode: normalizedRequest.cinemaMode,
+      lensMm: normalizedRequest.lensMm,
+      characterLock: normalizedRequest.characterLock,
       firstFrame,
       lastFrame,
       referenceImages,
@@ -59,8 +62,8 @@ export class LufashModelAdapter {
     return this.gpuAdapter.fetchJobStatus(remoteJobId);
   }
 
-  async downloadRemoteVideo(remoteJobId) {
-    return this.gpuAdapter.fetchVideoOutput(remoteJobId);
+  async downloadRemoteVideo(remoteJobId, videoUrl = null) {
+    return this.gpuAdapter.fetchVideoOutput(remoteJobId, videoUrl);
   }
 
   async resolveFramePayload(userId, frameRef) {

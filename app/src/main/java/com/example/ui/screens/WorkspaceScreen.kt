@@ -96,6 +96,7 @@ import com.example.ui.theme.StudioPanelElevated
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
+import com.example.ui.components.CinemaModeCard
 import com.example.ui.permissions.rememberRenderNotificationGate
 import com.example.ui.viewmodel.GenerationUiState
 import com.example.ui.viewmodel.StudioViewModel
@@ -303,6 +304,15 @@ fun WorkspaceScreen(
                 selectedEngineId = workspace.selectedEngineId,
                 selectedEngineName = workspace.selectedEngineDisplayName,
                 onSelectEngine = viewModel::selectEngine
+            )
+
+            // 4b. Cinema Mode & Real Film Lens Selector
+            CinemaModeCard(
+                enabled = workspace.cinemaMode,
+                selectedLens = workspace.cinemaLens,
+                isCharacterMode = workspace.mode == GenerationMode.CHARACTER_REFERENCE,
+                onToggle = viewModel::toggleCinemaMode,
+                onSelectLens = viewModel::selectCinemaLens
             )
 
             // 5. Prompt Input Box

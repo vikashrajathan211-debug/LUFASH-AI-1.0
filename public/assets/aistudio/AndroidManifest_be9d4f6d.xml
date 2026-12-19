@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- android/app/src/main/AndroidManifest.xml -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!-- Only what the app actually uses right now. Add camera/microphone later only if a
+         recording feature is really implemented, and request it at that moment, not here. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <!-- Signals "this needs a real device", not a strict RAM gate (Android has no RAM gate). -->
+    <uses-feature android:name="android.hardware.touchscreen" android:required="true" />
+    <uses-feature android:name="android.software.webview" android:required="true" />
+
+    <application
+        android:name=".LufashApp"
+        android:allowBackup="false"
+        android:label="LUFASH AI"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:theme="@style/Theme.LufashAI"
+        android:usesCleartextTraffic="false"
+        tools:targetApi="29">
+
+        <activity
+            android:name=".SplashActivity"
+            android:exported="true"
+            android:theme="@style/Theme.LufashAI.Splash">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="false"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+
+        <!-- Shown instead of the app when the device is below the 6 GB RAM target. -->
+        <activity
+            android:name=".UnsupportedDeviceActivity"
+            android:exported="false" />
+
+    </application>
+</manifest>

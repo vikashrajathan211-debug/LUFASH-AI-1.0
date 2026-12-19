@@ -71,6 +71,8 @@ import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.tasks.await
 import kotlinx.serialization.Serializable
 
 @Serializable data object WorkspaceRoute
@@ -86,6 +88,7 @@ fun AppNavigation() {
     val credentialManager = remember(context) { CredentialManager.create(context) }
 
     var firebaseUser by remember { mutableStateOf(Firebase.auth.currentUser) }
+    var customTokenEmail by remember { mutableStateOf("") }
     var isGuestMode by remember { mutableStateOf(false) }
     var showPhoneLogin by remember { mutableStateOf(false) }
     var showEmailLogin by remember { mutableStateOf(false) }
@@ -98,10 +101,30 @@ fun AppNavigation() {
                 isGuestMode = false
                 showPhoneLogin = false
                 showEmailLogin = false
+            } else {
+                customTokenEmail = ""
             }
         }
         Firebase.auth.addAuthStateListener(listener)
         onDispose { Firebase.auth.removeAuthStateListener(listener) }
+    }
+
+    LaunchedEffect(firebaseUser?.uid, authRefreshTick) {
+        val user = firebaseUser
+        if (user == null) {
+            customTokenEmail = ""
+        } else if (!user.email.isNullOrBlank()) {
+            customTokenEmail = user.email.orEmpty()
+        } else {
+            customTokenEmail = try {
+                val tokenResult = user.getIdToken(false).await()
+                (tokenResult.claims["email"] as? String).orEmpty()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                ""
+            }
+        }
     }
 
     LaunchedEffect(Unit) {
@@ -119,10 +142,10 @@ fun AppNavigation() {
         }
     }
 
-    val sessionMode: SessionMode = remember(firebaseUser, isGuestMode, authRefreshTick) {
+    val sessionMode: SessionMode = remember(firebaseUser, customTokenEmail, isGuestMode, authRefreshTick) {
         val user = firebaseUser
         when {
-            user != null -> user.toAuthenticatedSession()
+            user != null -> user.toAuthenticatedSession(fallbackEmail = customTokenEmail)
             isGuestMode -> SessionMode.Guest
             else -> SessionMode.Unauthenticated
         }
@@ -438,11 +461,13 @@ private fun GuestSignInPromptDialog(
     )
 }
 
-private fun FirebaseUser.toAuthenticatedSession(): SessionMode.Authenticated =
+private fun FirebaseUser.toAuthenticatedSession(
+    fallbackEmail: String = ""
+): SessionMode.Authenticated =
     SessionMode.Authenticated(
         uid = uid,
         displayName = displayName.orEmpty(),
-        email = email.orEmpty(),
+        email = email.orEmpty().ifBlank { fallbackEmail },
         photoUrl = photoUrl?.toString(),
         phoneNumber = phoneNumber.orEmpty()
     )

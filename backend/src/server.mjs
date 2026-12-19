@@ -1,6 +1,6 @@
 import http from "node:http";
 import path from "node:path";
-import { GpuModelServerAdapter } from "./adapters/GpuModelServerAdapter.mjs";
+import { createVideoProviderAdapter } from "./adapters/ProviderAdapters.mjs";
 import { LufashModelAdapter } from "./adapters/LufashModelAdapter.mjs";
 import { createVideoGenerationHandler } from "./api/videoGenerationRouter.mjs";
 import { EmailOtpAuthManager } from "./managers/EmailOtpAuthManager.mjs";
@@ -17,7 +17,7 @@ import {
 export function createLufashBackendApp({
   storageRoot = process.env.PRIVATE_STORAGE_DIR || path.resolve(process.cwd(), "storage", "private"),
   verifyToken = createFirebaseTokenVerifier(),
-  gpuAdapter = new GpuModelServerAdapter(),
+  gpuAdapter = createVideoProviderAdapter(),
   jobStore = new InMemoryJobStore(),
   emailOtpManager = new EmailOtpAuthManager(),
 } = {}) {

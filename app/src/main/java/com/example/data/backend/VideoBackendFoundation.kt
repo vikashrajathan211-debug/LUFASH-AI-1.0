@@ -43,7 +43,10 @@ data class StructuredBackendRequest(
     val resolution: String,
     val firstFrameUploadId: String?,
     val lastFrameUploadId: String?,
-    val referenceUploads: List<Pair<String, String>>
+    val referenceUploads: List<Pair<String, String>>,
+    val cinemaMode: Boolean = false,
+    val lensMm: String? = null,
+    val characterLock: Boolean = false
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("model", modelId)
@@ -71,6 +74,11 @@ data class StructuredBackendRequest(
             }
             put("referenceImages", refs)
         }
+        put("cinemaMode", cinemaMode)
+        if (cinemaMode && !lensMm.isNullOrBlank()) {
+            put("lensMm", lensMm)
+        }
+        put("characterLock", characterLock)
     }
 }
 
@@ -227,7 +235,10 @@ class GenerationRequestManager {
             resolution = request.resolution.label,
             firstFrameUploadId = firstFrameUploadId,
             lastFrameUploadId = lastFrameUploadId,
-            referenceUploads = referenceUploads
+            referenceUploads = referenceUploads,
+            cinemaMode = request.cinemaMode,
+            lensMm = if (request.cinemaMode) request.lensMm else null,
+            characterLock = request.characterLock
         )
     }
 }
