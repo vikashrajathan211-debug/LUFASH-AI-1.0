@@ -1,11 +1,21 @@
+
 {
-  "name": "lufash-ai-video-backend",
+  "name": "lufash-ai-backend",
   "version": "1.0.0",
   "private": true,
-  "type": "module",
-  "description": "Modular backend foundation for the Lufash 1.0 private AI video generation engine",
+  "description": "LUFASH AI Firebase backend",
+  "main": "index.js",
+  "engines": {
+    "node": "22"
+  },
   "scripts": {
-    "start": "node src/server.mjs",
-    "test": "node --test tests/*.test.mjs"
+    "start": "firebase emulators:start --only functions"
+  },
+  "dependencies": {
+    "firebase-admin": "^13.0.0",
+    "firebase-functions": "^6.0.0",
+    "express": "^4.21.2",
+    "cors": "^2.8.5",
+    "helmet": "^8.0.0"
   }
 }
