@@ -1,0 +1,124 @@
+name: Deploy LUFASH AI Backend
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "backend/**"
+      - "firebase.json"
+      - ".github/workflows/deploy.yml"
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    name: Deploy Firebase Cloud Functions
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Check required secrets
+        env:
+          FIREBASE_PROJECT_ID: ${{ secrets.FIREBASE_PROJECT_ID }}
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          ADMIN_PIN: ${{ secrets.ADMIN_PIN }}
+          OWNER_EMAIL: ${{ secrets.OWNER_EMAIL }}
+        run: |
+          test -n "$FIREBASE_PROJECT_ID" || {
+            echo "Missing FIREBASE_PROJECT_ID"
+            exit 1
+          }
+
+          test -n "$FIREBASE_SERVICE_ACCOUNT" || {
+            echo "Missing FIREBASE_SERVICE_ACCOUNT"
+            exit 1
+          }
+
+          test -n "$ADMIN_PIN" || {
+            echo "Missing ADMIN_PIN"
+            exit 1
+          }
+
+          test -n "$OWNER_EMAIL" || {
+            echo "Missing OWNER_EMAIL"
+            exit 1
+          }
+
+      - name: Configure Firebase deployment identity
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+        run: |
+          printf '%s' "$FIREBASE_SERVICE_ACCOUNT" \
+            > "$RUNNER_TEMP/firebase-service-account.json"
+
+          chmod 600 "$RUNNER_TEMP/firebase-service-account.json"
+
+          echo "GOOGLE_APPLICATION_CREDENTIALS=$RUNNER_TEMP/firebase-service-account.json" \
+            >> "$GITHUB_ENV"
+
+      - name: Install backend dependencies
+        working-directory: backend
+        run: npm install --no-audit --no-fund
+
+      - name: Install Firebase CLI
+        run: npm install --global firebase-tools
+
+      - name: Configure Firebase Admin PIN secret
+        env:
+          ADMIN_PIN: ${{ secrets.ADMIN_PIN }}
+          FIREBASE_PROJECT_ID: ${{ secrets.FIREBASE_PROJECT_ID }}
+        run: |
+          printf '%s' "$ADMIN_PIN" > "$RUNNER_TEMP/admin-pin.txt"
+
+          firebase functions:secrets:set ADMIN_PIN \
+            --data-file "$RUNNER_TEMP/admin-pin.txt" \
+            --project "$FIREBASE_PROJECT_ID" \
+            --force
+
+      - name: Configure Firebase Owner Email secret
+        env:
+          OWNER_EMAIL: ${{ secrets.OWNER_EMAIL }}
+          FIREBASE_PROJECT_ID: ${{ secrets.FIREBASE_PROJECT_ID }}
+        run: |
+          printf '%s' "$OWNER_EMAIL" > "$RUNNER_TEMP/owner-email.txt"
+
+          firebase functions:secrets:set OWNER_EMAIL \
+            --data-file "$RUNNER_TEMP/owner-email.txt" \
+            --project "$FIREBASE_PROJECT_ID" \
+            --force
+
+      - name: Configure optional video backend URL
+        env:
+          VIDEO_BACKEND_URL: ${{ secrets.VIDEO_BACKEND_URL }}
+        run: |
+          printf 'VIDEO_BACKEND_URL=%s\n' "$VIDEO_BACKEND_URL" \
+            > backend/.env
+
+      - name: Deploy LUFASH AI API
+        env:
+          FIREBASE_PROJECT_ID: ${{ secrets.FIREBASE_PROJECT_ID }}
+        run: |
+          firebase deploy \
+            --only functions:api \
+            --project "$FIREBASE_PROJECT_ID" \
+            --non-interactive
+
+      - name: Cleanup credentials
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/firebase-service-account.json"
+          rm -f "$RUNNER_TEMP/admin-pin.txt"
+          rm -f "$RUNNER_TEMP/owner-email.txt"
+          rm -f backend/.env
+          
