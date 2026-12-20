@@ -54,10 +54,12 @@ class LufashOnDeviceVideoEngine(
         context: Context,
         request: VideoGenerationRequest,
         onOperationStarted: suspend (operationName: String) -> Unit,
-        onProgress: suspend (progress: Int, statusMessage: String) -> Unit,
+        onProgress: suspend (progress: Int?, statusMessage: String) -> Unit,
         onEstimatedSecondsChanged: suspend (estimatedSeconds: Int?) -> Unit,
         onReferenceStatusChanged: suspend (refId: String, status: ReferenceUploadStatus, error: String?) -> Unit,
-        onTelemetryChanged: suspend (stage: String, progressPercent: Int?, etaSeconds: Int?) -> Unit
+        onTelemetryChanged: suspend (stage: String, progressPercent: Int?, etaSeconds: Int?) -> Unit,
+        onProviderTaskStarted: suspend (providerTaskId: String) -> Unit,
+        onConnectionChanged: suspend (connected: Boolean, warning: String?) -> Unit
     ): EngineGenerationResult = withContext(Dispatchers.Default) {
         val appContext = context.applicationContext
         val localJobId = "local_${UUID.randomUUID().toString().replace("-", "").take(16)}"

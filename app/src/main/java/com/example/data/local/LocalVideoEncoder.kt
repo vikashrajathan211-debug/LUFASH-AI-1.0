@@ -80,11 +80,13 @@ object LocalVideoEncoder {
             VideoResolution.RES_480P -> 854
             VideoResolution.RES_720P -> 1280
             VideoResolution.RES_1080P -> 1920
+            VideoResolution.RES_4K -> 3840
         }
         val baseShort = when (resolution) {
             VideoResolution.RES_480P -> 480
             VideoResolution.RES_720P -> 720
             VideoResolution.RES_1080P -> 1080
+            VideoResolution.RES_4K -> 2160
         }
         val (w, h) = when (aspectRatio) {
             VideoAspectRatio.RATIO_16_9 -> baseLong to baseShort

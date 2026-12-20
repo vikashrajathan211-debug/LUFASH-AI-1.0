@@ -47,10 +47,10 @@ class CinemaGearCatalogTest {
     }
 
     @Test
-    fun cameraCatalogContainsAllTenRequestedBodiesWithUniqueIds() {
+    fun cameraCatalogContainsAllRequestedBodiesAndImaxEmulationWithUniqueIds() {
         val cameras = CinemaGearCatalog.CAMERAS
-        assertEquals(10, cameras.size)
-        assertEquals(10, cameras.map { it.id }.toSet().size)
+        assertEquals(11, cameras.size)
+        assertEquals(11, cameras.map { it.id }.toSet().size)
 
         val names = cameras.map { it.fullName }.toSet()
         val required = listOf(
@@ -68,10 +68,13 @@ class CinemaGearCatalogTest {
         required.forEach { expected ->
             assertTrue("Missing camera body: $expected", expected in names)
         }
+        assertTrue("Missing IMAX framing emulation profile", cameras.any { it.id == "imax_framing" })
 
         cameras.forEach { camera ->
             assertTrue("Empty sensor summary for ${camera.id}", camera.sensorSummary.isNotBlank())
-            assertNotNull("Missing real photo resource for ${camera.id}", camera.photoResId)
+            if (camera.id != "imax_framing") {
+                assertNotNull("Missing real photo resource for ${camera.id}", camera.photoResId)
+            }
         }
     }
 

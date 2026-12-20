@@ -5,9 +5,10 @@ export const JOB_STATUS = Object.freeze({
   PROCESSING: "PROCESSING",
   COMPLETED: "COMPLETED",
   FAILED: "FAILED",
+  CANCELLED: "CANCELLED",
 });
 
-const TERMINAL_STATUSES = new Set([JOB_STATUS.COMPLETED, JOB_STATUS.FAILED]);
+const TERMINAL_STATUSES = new Set([JOB_STATUS.COMPLETED, JOB_STATUS.FAILED, JOB_STATUS.CANCELLED]);
 
 export class GenerationStatusManager {
   assertValidTransition(currentStatus, nextStatus, { videoOutputRef = "", errorMessage = "" } = {}) {

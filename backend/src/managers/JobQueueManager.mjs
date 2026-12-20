@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import { ForbiddenError, NotFoundError } from "../errors/ErrorHandlingSystem.mjs";
 import { JOB_STATUS } from "./GenerationStatusManager.mjs";
+import { verifyGeneratedVideoBuffer } from "./MediaVerifier.mjs";
 
 export class InMemoryJobStore {
   constructor() {
@@ -55,22 +56,28 @@ export class JobQueueManager {
       userId: normalizedRequest.userId,
       mode: normalizedRequest.mode,
       model: normalizedRequest.model,
+      provider: normalizedRequest.provider || "custom",
       modelDisplayName: normalizedRequest.modelDisplayName,
       originalPrompt: normalizedRequest.originalPrompt,
       enhancedPrompt: normalizedRequest.enhancedPrompt,
+      effectivePrompt: normalizedRequest.effectivePrompt,
       durationSeconds: normalizedRequest.durationSeconds,
       aspectRatio: normalizedRequest.aspectRatio,
       resolution: normalizedRequest.resolution,
+      generateAudio: Boolean(normalizedRequest.generateAudio),
       status: JOB_STATUS.WAITING,
-      stage: "PROCESSING",
+      stage: "QUEUED",
       progressPercent: null,
       remoteJobId: "",
       estimatedRemainingSeconds: null,
+      mediaVerification: null,
       retryCount: 0,
       normalizedRequest: cloneRequestForRetry(normalizedRequest),
       error: null,
       videoOutputRef: null,
       videoOutputPath: null,
+      startedAt: now,
+      completedAt: null,
       createdAt: now,
       updatedAt: now,
     };
@@ -107,9 +114,45 @@ export class JobQueueManager {
           code: err.code || "DISPATCH_FAILED",
           message: err.message,
         },
+        completedAt: new Date().toISOString(),
       });
       throw err;
     }
+  }
+
+  async cancelJobForUser({ userId, jobId }) {
+    const job = await this.jobStore.get(jobId);
+    if (!job) {
+      throw new NotFoundError(`Generation job "${jobId}" not found.`);
+    }
+    if (job.userId !== userId) {
+      throw new ForbiddenError("You do not have permission to cancel this generation job.");
+    }
+    if (
+      job.status === JOB_STATUS.COMPLETED ||
+      job.status === JOB_STATUS.FAILED ||
+      job.status === JOB_STATUS.CANCELLED
+    ) {
+      return job;
+    }
+    let providerCancelled = false;
+    if (job.remoteJobId && typeof this.modelAdapter.cancelRemoteJob === "function") {
+      providerCancelled = await this.modelAdapter.cancelRemoteJob(job.remoteJobId, job.provider || "custom");
+    }
+    this.statusManager.assertValidTransition(job.status, JOB_STATUS.CANCELLED);
+    return this.jobStore.update(jobId, {
+      status: JOB_STATUS.CANCELLED,
+      stage: "CANCELLED",
+      progressPercent: null,
+      estimatedRemainingSeconds: null,
+      error: {
+        code: "CANCELLED",
+        message: providerCancelled
+          ? "Cancelled on provider."
+          : "Job marked cancelled locally (provider does not support remote cancellation).",
+      },
+      completedAt: new Date().toISOString(),
+    });
   }
 
   async retryJobForUser({ userId, jobId }) {
@@ -120,8 +163,8 @@ export class JobQueueManager {
     if (job.userId !== userId) {
       throw new ForbiddenError("You do not have permission to retry this generation job.");
     }
-    if (job.status !== JOB_STATUS.FAILED) {
-      throw new ForbiddenError("Only failed generation jobs can be retried.");
+    if (job.status !== JOB_STATUS.FAILED && job.status !== JOB_STATUS.CANCELLED) {
+      throw new ForbiddenError("Only failed or cancelled generation jobs can be retried.");
     }
     if (!job.normalizedRequest) {
       throw new NotFoundError("Original job parameters are unavailable for retry.");
@@ -168,7 +211,7 @@ export class JobQueueManager {
       (job.status === JOB_STATUS.WAITING || job.status === JOB_STATUS.PROCESSING) &&
       job.remoteJobId
     ) {
-      const remote = await this.modelAdapter.syncRemoteStatus(job.remoteJobId);
+      const remote = await this.modelAdapter.syncRemoteStatus(job.remoteJobId, job.provider || "custom");
       const remoteStatus = String(remote.status || "").toUpperCase();
 
       const remoteEta = parseOptionalEtaSeconds(remote);
@@ -199,7 +242,7 @@ export class JobQueueManager {
       }
 
       if (remoteStatus === JOB_STATUS.FAILED) {
-        const errorMsg = String(remote.error || "Lufash 1.0 generation failed on GPU server.");
+        const errorMsg = String(remote.error || "Video generation failed on provider server.");
         this.statusManager.assertValidTransition(job.status, JOB_STATUS.FAILED, {
           errorMessage: errorMsg,
         });
@@ -209,11 +252,21 @@ export class JobQueueManager {
           progressPercent: null,
           estimatedRemainingSeconds: null,
           error: { code: "GPU_GENERATION_FAILED", message: errorMsg },
+          completedAt: new Date().toISOString(),
         });
       }
 
       if (remoteStatus === JOB_STATUS.COMPLETED) {
-        const videoBytes = await this.modelAdapter.downloadRemoteVideo(job.remoteJobId, remote.videoUrl);
+        await this.jobStore.update(jobId, { stage: "DOWNLOADING" });
+        const videoBytes = await this.modelAdapter.downloadRemoteVideo(
+          job.remoteJobId,
+          remote.videoUrl,
+          job.provider || "custom"
+        );
+        const mediaVerification = await verifyGeneratedVideoBuffer(videoBytes, {
+          requestedDurationSeconds: job.durationSeconds,
+          expectAudio: Boolean(job.generateAudio),
+        });
         const saved = await this.videoOutputManager.savePrivateVideoOutput({
           userId,
           jobId,
@@ -227,8 +280,10 @@ export class JobQueueManager {
           stage: "COMPLETED",
           progressPercent: 100,
           estimatedRemainingSeconds: 0,
+          mediaVerification,
           videoOutputRef: saved.videoOutputRef,
           videoOutputPath: saved.privatePath,
+          completedAt: new Date().toISOString(),
         });
       }
     }
@@ -245,13 +300,17 @@ export class JobQueueManager {
 export function sanitizeJobResponse(job) {
   return {
     jobId: job.jobId,
+    providerTaskId: job.remoteJobId || "",
+    provider: job.provider || "custom",
     mode: job.mode,
+    modelId: job.model,
     model: job.modelDisplayName || job.model,
     originalPrompt: job.originalPrompt,
     enhancedPrompt: job.enhancedPrompt,
     durationSeconds: job.durationSeconds,
     aspectRatio: job.aspectRatio,
     resolution: job.resolution,
+    generateAudio: Boolean(job.generateAudio),
     status: job.status,
     stage: job.stage || defaultStageForStatus(job.status),
     progressPercent:
@@ -264,8 +323,11 @@ export function sanitizeJobResponse(job) {
       typeof job.estimatedRemainingSeconds === "number" && Number.isFinite(job.estimatedRemainingSeconds)
         ? Math.max(0, Math.round(job.estimatedRemainingSeconds))
         : null,
+    mediaVerification: job.mediaVerification || null,
     error: job.error,
     videoUrl: job.status === JOB_STATUS.COMPLETED ? `/api/v1/videos/jobs/${job.jobId}/video` : null,
+    startedAt: job.startedAt || job.createdAt,
+    completedAt: job.completedAt || null,
     createdAt: job.createdAt,
     updatedAt: job.updatedAt,
   };
@@ -274,13 +336,31 @@ export function sanitizeJobResponse(job) {
 function defaultStageForStatus(status) {
   if (status === JOB_STATUS.COMPLETED) return "COMPLETED";
   if (status === JOB_STATUS.FAILED) return "FAILED";
+  if (status === JOB_STATUS.CANCELLED) return "CANCELLED";
   if (status === JOB_STATUS.PROCESSING) return "RENDERING";
-  return "PROCESSING";
+  return "QUEUED";
 }
+
+const ALLOWED_STAGES = new Set([
+  "CONNECTING",
+  "UPLOADING_REFERENCES",
+  "QUEUED",
+  "ACCEPTED",
+  "PROCESSING",
+  "GENERATING_FRAMES",
+  "GENERATING_AUDIO",
+  "RENDERING",
+  "FINALIZING",
+  "DOWNLOADING",
+  "VERIFYING_MP4",
+  "COMPLETED",
+  "FAILED",
+  "CANCELLED",
+]);
 
 function parseOptionalStage(source, fallbackStatus) {
   const raw = typeof source?.stage === "string" ? source.stage.trim().toUpperCase() : "";
-  if (["PROCESSING", "RENDERING", "FINALIZING", "COMPLETED", "FAILED"].includes(raw)) {
+  if (ALLOWED_STAGES.has(raw)) {
     return raw;
   }
   return defaultStageForStatus(fallbackStatus);

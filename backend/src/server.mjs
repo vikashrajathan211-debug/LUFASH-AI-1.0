@@ -87,10 +87,11 @@ const isEntrypoint =
   import.meta.url === `file://${path.resolve(process.argv[1])}`;
 
 if (isEntrypoint) {
+  const gpuAdapter = createVideoProviderAdapter();
   const port = Number(process.env.PORT || 8080);
-  const { handler } = createLufashBackendApp();
+  const { handler } = createLufashBackendApp({ gpuAdapter });
   const server = http.createServer(handler);
   server.listen(port, () => {
-    console.log(`Lufash 1.0 Video Backend listening on port ${port}`);
+    console.log(`LUFASH AI 1.0.0 Server listening on port ${port}`);
   });
 }

@@ -125,15 +125,15 @@ object LocalModelManager {
             ),
             runtimeKind = LocalModelRuntimeKind.BUILT_IN_MEDIA_CODEC,
             recommendedRuntime = InferenceRuntimeKind.ANDROID_MEDIACODEC_HW,
-            targetOutputHint = "480p / 720p* / 1080p* (*untested on physical F27 Pro+)",
+            targetOutputHint = "480p / 720p / 1080p (depends on device hardware codecs)",
             isBuiltIn = true,
-            runtimeNote = "Ready offline now. Deterministic image/keyframe motion MP4 — NOT neural live-action pixel diffusion."
+            runtimeNote = "Built-in MediaCodec encoder — NOT neural live-action pixel diffusion."
         ),
         LocalVideoModelSpec(
             id = "sd15_animatediff_q4_vulkan",
             displayName = "SD 1.5 Q4_K_M + AnimateDiff",
             family = "UNet + Temporal Motion (ggml)",
-            description = "Best experimental neural video target for MediaTek Dimensity 7050 & ARM Mali-G68 MC4 (8 GB RAM). Uses INT4 GGUF quantization + Valhall Vulkan compute shaders with tiled VAE decoding.",
+            description = "Compact experimental neural video target for 64-bit Android smartphones with Vulkan GPU support and sufficient RAM. Uses INT4 GGUF quantization with tiled VAE decoding.",
             license = "CreativeML Open RAIL-M / Apache-2.0",
             sizeBytes = (1.6 * GIB).toLong(),
             minRamBytes = 6L * GIB,
@@ -168,9 +168,9 @@ object LocalModelManager {
             ),
             runtimeKind = LocalModelRuntimeKind.NEURAL_DIFFUSION_WEIGHTS,
             recommendedRuntime = InferenceRuntimeKind.GGML_VULKAN_MALI,
-            targetOutputHint = "Requires 12 GB+ RAM (exceeds OPPO F27 Pro+ 8 GB unified RAM)",
+            targetOutputHint = "Requires 12 GB+ RAM (exceeds typical 8 GB Android unified RAM)",
             supportedExtensions = listOf("gguf", "onnx", "safetensors", "bin"),
-            runtimeNote = "Not feasible natively on 8 GB Dimensity 7050 without triggering Android LMK/OOM."
+            runtimeNote = "Requires 12 GB+ RAM and a compiled native diffusion runtime."
         ),
         LocalVideoModelSpec(
             id = "ltx_video_2b_int4",

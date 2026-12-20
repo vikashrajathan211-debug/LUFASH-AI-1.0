@@ -98,13 +98,14 @@ enum class VideoAspectRatio(val label: String, val ratioFloat: Float) {
 }
 
 enum class VideoResolution(val label: String, val subtitle: String) {
-    RES_480P("480p", "Eco Local"),
+    RES_480P("480p", "Standard"),
     RES_720P("720p", "Fast HD"),
-    RES_1080P("1080p", "Full HD Master");
+    RES_1080P("1080p", "Full HD Master"),
+    RES_4K("4k", "Cinema 4K");
 
     companion object {
         fun safeFromLabel(raw: String?): VideoResolution =
-            entries.firstOrNull { it.label == raw } ?: RES_720P
+            entries.firstOrNull { it.label.equals(raw?.trim(), ignoreCase = true) } ?: RES_720P
     }
 }
 
@@ -124,11 +125,12 @@ enum class JobStatus(val displayLabel: String) {
     QUEUED("Waiting"),
     PROCESSING("Processing"),
     COMPLETED("Completed"),
-    FAILED("Failed");
+    FAILED("Failed"),
+    CANCELLED("Cancelled");
 
     companion object {
         fun safeValueOf(raw: String?): JobStatus =
-            entries.firstOrNull { it.name == raw } ?: WAITING
+            entries.firstOrNull { it.name.equals(raw?.trim(), ignoreCase = true) } ?: WAITING
     }
 }
 
@@ -181,6 +183,21 @@ enum class CinemaLens(
     }
 }
 
+data class MediaQualityReport(
+    val validMp4: Boolean = false,
+    val actualDurationSeconds: Double? = null,
+    val requestedDurationSeconds: Int? = null,
+    val durationMatches: Boolean? = null,
+    val width: Int? = null,
+    val height: Int? = null,
+    val fps: Double? = null,
+    val hasAudio: Boolean? = null,
+    val temporalMotionScore: Double? = null,
+    val likelyStaticOrZoomOnly: Boolean? = null,
+    val verificationMethod: String = "mediametadataretriever",
+    val warnings: List<String> = emptyList()
+)
+
 data class VideoGenerationRequest(
     val mode: GenerationMode,
     val prompt: String,
@@ -189,6 +206,7 @@ data class VideoGenerationRequest(
     val negativePrompt: String,
     val cameraMovement: String,
     val characterMovement: String,
+    val environmentalMotion: String = "",
     val lightingStyle: String,
     val durationSeconds: Int,
     val aspectRatio: VideoAspectRatio,
@@ -200,6 +218,12 @@ data class VideoGenerationRequest(
     val engineId: String,
     val cinemaMode: Boolean = false,
     val lensMm: String? = null,
+    val cameraProfileId: String? = null,
+    val lensProfileId: String? = null,
+    val apertureLook: String = "",
+    val focusBehavior: String = "",
+    val framingComposition: String = "",
+    val generateAudio: Boolean = true,
     val characterLock: Boolean = mode == GenerationMode.CHARACTER_REFERENCE,
     val ownerId: String = ""
 )
@@ -239,6 +263,16 @@ data class VideoCreation(
     val thumbnailUrl: String = "",
     val cameraMovement: String = "",
     val lightingStyle: String = "",
+    val providerTaskId: String = "",
+    val verifiedDurationSeconds: Double? = null,
+    val verifiedDurationMatches: Boolean? = null,
+    val verifiedWidth: Int? = null,
+    val verifiedHeight: Int? = null,
+    val verifiedFps: Double? = null,
+    val verifiedHasAudio: Boolean? = null,
+    val temporalMotionScore: Double? = null,
+    val likelyStaticOrZoomOnly: Boolean? = null,
+    val qualityWarnings: List<String> = emptyList(),
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {

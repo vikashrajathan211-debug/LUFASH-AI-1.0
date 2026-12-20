@@ -759,6 +759,7 @@ fun GlassChipPill(
     onClick: () -> Unit,
     selected: Boolean,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
     shape: Shape = RoundedCornerShape(14.dp),
     content: @Composable () -> Unit
 ) {
@@ -769,7 +770,7 @@ fun GlassChipPill(
 
     val scale by animateFloatAsState(
         targetValue = when {
-            reducedMotion -> 1f
+            reducedMotion || !enabled -> 1f
             isPressed -> 0.94f
             selected -> 1.03f
             else -> 1f
@@ -782,7 +783,7 @@ fun GlassChipPill(
     )
     val liftY by animateDpAsState(
         targetValue = when {
-            reducedMotion -> 0.dp
+            reducedMotion || !enabled -> 0.dp
             isPressed -> 1.5.dp
             selected -> (-1.5).dp
             else -> 0.dp
@@ -791,7 +792,7 @@ fun GlassChipPill(
         label = "chip_3d_lift"
     )
 
-    val shadowMod = if (reducedMotion) {
+    val shadowMod = if (reducedMotion || !enabled) {
         Modifier
     } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
         Modifier.shadow(
@@ -812,6 +813,7 @@ fun GlassChipPill(
                 scaleX = scale
                 scaleY = scale
                 translationY = liftY.toPx()
+                alpha = if (enabled) 1f else 0.45f
             }
             .then(shadowMod)
             .height(48.dp)
@@ -855,6 +857,7 @@ fun GlassChipPill(
                 shape = shape
             )
             .clickable(
+                enabled = enabled,
                 role = Role.Button,
                 interactionSource = interactionSource,
                 indication = ripple(color = AccentViolet.copy(alpha = 0.18f)),

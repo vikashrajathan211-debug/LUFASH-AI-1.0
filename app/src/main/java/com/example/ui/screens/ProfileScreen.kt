@@ -113,7 +113,8 @@ fun ProfileSettingsScreen(
     onSignInClick: () -> Unit,
     onSignOutClick: () -> Unit,
     onOpenLoginScreen: () -> Unit = {},
-    onRetryJob: ((VideoGenerationJob) -> Unit)? = null
+    onRetryJob: ((VideoGenerationJob) -> Unit)? = null,
+    onSaveServerUrl: (String) -> Result<String> = { Result.success(it) }
 ) {
     val context = LocalContext.current
     var notifState by remember {
@@ -502,17 +503,97 @@ fun ProfileSettingsScreen(
                                 gradient = GlassBrushes.iconSoftCyanBlue
                             )
                             Text(
-                                text = "Modular Backend Architecture",
+                                text = "LUFASH 1.0.0 — Two-Engine Settings",
                                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                                 color = TextPrimary
                             )
                         }
 
                         Text(
-                            text = "Runs offline on-device by default using Android MediaCodec H.264 MP4 rendering. Optional remote server rendering can still be configured via VIDEO_BACKEND_URL.",
+                            text = "Choose strictly between your self-hosted LUFASH 1.0.0 — SERVER and on-device LUFASH 1.0.0 — MOBILE DEVICE. Zero third-party providers or subscriptions.",
                             style = MaterialTheme.typography.bodySmall,
                             color = TextSecondary
                         )
+
+                        var serverUrlInput by remember {
+                            mutableStateOf(com.example.data.backend.ServerConfigStore.getCustomOverrideUrl(context))
+                        }
+                        var serverKeyInput by remember {
+                            mutableStateOf(com.example.data.backend.ServerConfigStore.getServerAccessKey(context))
+                        }
+                        var serverUrlStatus by remember { mutableStateOf<String?>(null) }
+
+                        androidx.compose.material3.OutlinedTextField(
+                            value = serverUrlInput,
+                            onValueChange = { serverUrlInput = it },
+                            label = { Text("Lufash Server URL (https://...)") },
+                            placeholder = { Text("Leave blank to use default build URL") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("server_url_input")
+                        )
+
+                        androidx.compose.material3.OutlinedTextField(
+                            value = serverKeyInput,
+                            onValueChange = { serverKeyInput = it },
+                            label = { Text("Server Credential / Token (Optional)") },
+                            placeholder = { Text("Stored privately on device only") },
+                            singleLine = true,
+                            visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("server_access_key_input")
+                        )
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    val res = onSaveServerUrl(serverUrlInput)
+                                    if (res.isSuccess) {
+                                        com.example.data.backend.ServerConfigStore.saveServerAccessKey(context, serverKeyInput)
+                                    }
+                                    serverUrlStatus = res.fold(
+                                        onSuccess = { if (it.isBlank()) "Cleared custom server URL." else "Saved server settings — checking status..." },
+                                        onFailure = { it.localizedMessage ?: "Invalid URL." }
+                                    )
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("save_server_url_button")
+                            ) {
+                                Text("Save Server Settings")
+                            }
+                            if (serverUrlInput.isNotBlank() || serverKeyInput.isNotBlank()) {
+                                OutlinedButton(
+                                    onClick = {
+                                        serverUrlInput = ""
+                                        serverKeyInput = ""
+                                        com.example.data.backend.ServerConfigStore.saveServerAccessKey(context, "")
+                                        onSaveServerUrl("")
+                                        serverUrlStatus = "Reset to default — checking status..."
+                                    },
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.testTag("clear_server_url_button")
+                                ) {
+                                    Text("Reset")
+                                }
+                            }
+                        }
+
+                        serverUrlStatus?.let { msg ->
+                            Text(
+                                text = msg,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = AccentViolet
+                            )
+                        }
 
                         engines.forEach { engine ->
                             val isSelected = engine.id == selectedEngineId
@@ -598,7 +679,7 @@ fun ProfileSettingsScreen(
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Text(
-                                    text = "VIDEO_BACKEND_URL is optional — local on-device rendering works completely offline for Guest and signed-in accounts.",
+                                    text = "Server credentials stay strictly on your self-hosted backend. No fake offline video generation is ever substituted.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = TextSecondary
                                 )
@@ -902,6 +983,7 @@ fun ProfileSettingsScreen(
                                 val (badgeBg, badgeColor) = when (status) {
                                     JobStatus.COMPLETED -> StatusSuccessContainer to StatusSuccess
                                     JobStatus.FAILED -> StatusErrorContainer to StatusError
+                                    JobStatus.CANCELLED -> StatusWarningContainer to StatusWarning
                                     JobStatus.PROCESSING -> AccentContainer to AccentViolet
                                     JobStatus.WAITING, JobStatus.QUEUED -> StatusWarningContainer to StatusWarning
                                 }

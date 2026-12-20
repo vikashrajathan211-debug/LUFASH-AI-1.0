@@ -100,14 +100,10 @@ data class MediaTekDeviceProfile(
 ) {
     val profileSummary: String
         get() = when {
-            isOppoF27ProPlusTarget && isDimensity7050Class ->
-                "Exact Target Match: OPPO F27 Pro+ 5G · Dimensity 7050 · ${gpu.renderer.ifBlank { gpu.family.label }}"
-            isDimensity7050Class ->
-                "MediaTek Dimensity 7050 (MT6877V) · ${gpu.renderer.ifBlank { gpu.family.label }}"
-            chipsetVendor == ChipsetVendor.MEDIATEK ->
-                "MediaTek SoC ($socModel) · ${gpu.renderer.ifBlank { gpu.family.label }}"
-            chipsetVendor == ChipsetVendor.QUALCOMM ->
-                "Qualcomm SoC detected (uses Adreno/QNN, not MediaTek NeuroPilot)"
+            socModel.isNotBlank() ->
+                "${manufacturer} ${model} · $socModel · ${gpu.renderer.ifBlank { gpu.family.label }}"
+            chipsetVendor != ChipsetVendor.UNKNOWN ->
+                "${manufacturer} ${model} · ${chipsetVendor.label} · ${gpu.renderer.ifBlank { gpu.family.label }}"
             else ->
                 "${manufacturer} ${model} · ${gpu.renderer.ifBlank { gpu.family.label }}"
         }

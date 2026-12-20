@@ -78,7 +78,51 @@ android {
 secrets {
   propertiesFileName = ".env"
   defaultPropertiesFileName = ".env.example"
-  ignoreList.add("FIREBASE_APPCHECK_DEBUG_TOKEN")
+  ignoreList.addAll(
+    listOf(
+      "FIREBASE_APPCHECK_DEBUG_TOKEN",
+      // Server-only /backend/ environment variables (must not be compiled into Android BuildConfig)
+      "ADMIN_NAME",
+      "ADMIN_PIN",
+      "ALLOW_GUEST_GENERATION",
+      "AUTH_RATE_LIMIT_MAX_PER_MIN",
+      "DASHSCOPE_API_KEY",
+      "EMAIL_FROM",
+      "EMAIL_OTP_COOLDOWN_SECONDS",
+      "EMAIL_OTP_MAX_ATTEMPTS",
+      "EMAIL_OTP_TTL_SECONDS",
+      "FIREBASE_PROJECT_ID",
+      "FIREBASE_SERVICE_ACCOUNT_CLIENT_EMAIL",
+      "FIREBASE_SERVICE_ACCOUNT_PRIVATE_KEY",
+      "FIREBASE_WEB_API_KEY",
+      "FIRESTORE_DATABASE_ID",
+      "GPU_REQUEST_TIMEOUT_MS",
+      "GPU_SERVER_API_KEY",
+      "GPU_SERVER_URL",
+      "GUEST_RATE_LIMIT_MAX_PER_MIN",
+      "HF_API_KEY_ID",
+      "HF_API_KEY_SECRET",
+      "LUFASH_PROVIDER",
+      "MAX_UPLOAD_BYTES",
+      "OWNER_EMAIL",
+      "OWNER_PHONE",
+      "PRIVATE_STORAGE_DIR",
+      "RATE_LIMIT_MAX_PER_MIN",
+      "RESEND_API_KEY",
+      "SMTP_HOST",
+      "SMTP_PASS",
+      "SMTP_PORT",
+      "SMTP_SECURE",
+      "SMTP_USER",
+      "WAN_REGION",
+      "WAN_WORKSPACE_ID",
+      "GEMINI_API_KEY",
+      "XAI_API_KEY",
+      "BYTEPLUS_ARK_API_KEY",
+      "VOLCENGINE_ARK_API_KEY",
+      "SEEDANCE_REGION",
+    )
+  )
 }
 
 googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }

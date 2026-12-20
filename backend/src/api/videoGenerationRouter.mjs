@@ -42,12 +42,35 @@ export function createVideoGenerationHandler({
       const method = (req.method || "GET").toUpperCase();
 
       if (method === "GET" && pathname === "/api/v1/health") {
+        const modelInfo = modelAdapter.modelInfo;
+        const gpuConnected = Boolean(modelInfo?.gpuConnected);
+        const models = typeof modelAdapter.listVerifiedModels === "function"
+          ? modelAdapter.listVerifiedModels()
+          : [];
+        const availableModelIds = gpuConnected ? models.map((m) => m.id) : [];
         return sendJson(res, 200, {
           status: "ok",
-          model: modelAdapter.modelInfo,
+          engine: "lufash_server",
+          serverStatus: gpuConnected ? "ONLINE" : "SERVER OFFLINE",
+          timestamp: new Date().toISOString(),
+          model: modelInfo,
+          availableModelIds,
           guestModeEnabled: Boolean(guestSessionManager && allowGuestGeneration),
           emailOtpConfigured: emailOtpManager ? emailOtpManager.isConfigured() : false,
           adminPinConfigured: adminPinManager ? adminPinManager.isConfigured() : false,
+        });
+      }
+
+      if (method === "GET" && pathname === "/api/v1/models") {
+        const models = typeof modelAdapter.listVerifiedModels === "function"
+          ? modelAdapter.listVerifiedModels()
+          : [];
+        const gpuConnected = Boolean(modelAdapter.modelInfo?.gpuConnected);
+        return sendJson(res, 200, {
+          engine: "lufash_server",
+          serverStatus: gpuConnected ? "ONLINE" : "SERVER OFFLINE",
+          timestamp: new Date().toISOString(),
+          models,
         });
       }
 
@@ -217,6 +240,13 @@ export function createVideoGenerationHandler({
         const jobId = jobRetryMatch[1];
         const retried = await jobQueueManager.retryJobForUser({ userId: authUser.uid, jobId });
         return sendJson(res, 202, sanitizeJobResponse(retried));
+      }
+
+      const jobCancelMatch = pathname.match(/^\/api\/v1\/videos\/jobs\/([a-zA-Z0-9_-]+)\/cancel$/);
+      if (method === "POST" && jobCancelMatch) {
+        const jobId = jobCancelMatch[1];
+        const cancelled = await jobQueueManager.cancelJobForUser({ userId: authUser.uid, jobId });
+        return sendJson(res, 200, sanitizeJobResponse(cancelled));
       }
 
       const jobVideoMatch = pathname.match(/^\/api\/v1\/videos\/jobs\/([a-zA-Z0-9_-]+)\/video$/);

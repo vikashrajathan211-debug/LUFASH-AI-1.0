@@ -15,6 +15,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -58,9 +60,12 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -82,10 +87,13 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.R
 import com.example.data.ai.EngineInfo
+import com.example.data.ai.MotionAndOpticsPresets
+import com.example.data.ai.VerifiedVideoModelSpec
 import com.example.data.model.GenerationMode
 import com.example.data.model.ReferenceImageItem
 import com.example.data.model.SessionMode
 import com.example.data.model.VideoAspectRatio
+import com.example.data.network.LiveConnectivityState
 import com.example.ui.components.CinemaModeCard
 import com.example.ui.components.GlassBrushes
 import com.example.ui.components.GlassCard
@@ -95,6 +103,7 @@ import com.example.ui.components.GlassGradientButton
 import com.example.ui.components.GlassIconBadge
 import com.example.ui.components.GlassLogoHalo
 import com.example.ui.components.CinematicVideoLoadingScreen
+import com.example.ui.components.EngineDropdownSelector
 import com.example.ui.components.LiquidGenerationCard
 import com.example.ui.components.LiquidRenderPhase
 import com.example.ui.components.WaterDropletAccent
@@ -113,6 +122,8 @@ import com.example.ui.theme.StatusError
 import com.example.ui.theme.StatusErrorContainer
 import com.example.ui.theme.StatusSuccess
 import com.example.ui.theme.StatusSuccessContainer
+import com.example.ui.theme.StatusWarning
+import com.example.ui.theme.StatusWarningContainer
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextOnGradient
 import com.example.ui.theme.TextPrimary
@@ -135,6 +146,8 @@ fun WorkspaceScreen(
     onOpenLocalModels: () -> Unit = {}
 ) {
     val context = LocalContext.current
+    val connectivity by viewModel.connectivityState.collectAsStateWithLifecycle()
+    val mobileCapability by viewModel.mobileCapability.collectAsStateWithLifecycle()
     var replacingRefId by remember { mutableStateOf<String?>(null) }
 
     val requestNotificationAndGenerate = rememberRenderNotificationGate {
@@ -185,6 +198,9 @@ fun WorkspaceScreen(
         CinematicVideoLoadingScreen(
             estimatedRemainingSeconds = generationState.estimatedRemainingSeconds,
             jobId = generationState.operationName.ifBlank { generationState.jobId },
+            providerTaskId = generationState.providerTaskId,
+            startedAtMillis = generationState.startedAtMillis,
+            connectionWarning = generationState.connectionWarning,
             thumbnailUri = generationState.thumbnailUri,
             stage = generationState.stage,
             progressPercent = generationState.progressPercent,
@@ -222,6 +238,70 @@ fun WorkspaceScreen(
                     state = generationState,
                     onOpenTimeline = viewModel::reopenGenerationTimeline
                 )
+            }
+
+            // COMPACT EXPANDABLE ENGINE DROPDOWN (LUFASH 1.0.0 — SELECT ENGINE ▼)
+            EngineDropdownSelector(
+                hasConfirmedVersion = workspace.hasConfirmedVersion,
+                selectedEngineId = workspace.selectedEngineId,
+                connectivity = connectivity,
+                mobileCapability = mobileCapability,
+                onSelectServer = {
+                    viewModel.confirmSelectedVersion(
+                        com.example.data.ai.VideoModelRegistry.ENGINE_SERVER_ID,
+                        null
+                    )
+                },
+                onSelectMobile = {
+                    val report = com.example.data.local.MobileDeviceCapabilityScanner.scan(context)
+                    viewModel.confirmSelectedVersion(
+                        com.example.data.ai.VideoModelRegistry.ENGINE_MOBILE_ID,
+                        report
+                    )
+                }
+            )
+
+            // Minimal real-time status line once an engine is selected
+            if (workspace.hasConfirmedVersion) {
+                if (workspace.isSelectedEngineOnDevice) {
+                    val report = mobileCapability
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = (if (report?.supportsLocalGenerativeVideo == true) StatusSuccessContainer else StatusErrorContainer).copy(alpha = 0.78f),
+                        border = BorderStroke(
+                            1.dp,
+                            (if (report?.supportsLocalGenerativeVideo == true) StatusSuccess else StatusError).copy(alpha = 0.28f)
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("mobile_engine_status_strip")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = report?.let { "${it.verdict.label} · ${it.deviceModel}" }
+                                    ?: "Scanning device compatibility...",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                color = if (report?.supportsLocalGenerativeVideo == true) StatusSuccess else StatusError
+                            )
+                            Text(
+                                text = report?.compatibilityMessage
+                                    ?: "Checking local runtime and hardware capabilities.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextSecondary
+                            )
+                        }
+                    }
+                } else {
+                    LiveConnectionStatusCard(
+                        connectivity = connectivity,
+                        selectedEngineId = workspace.selectedEngineId,
+                        selectedEngineName = workspace.selectedEngineDisplayName,
+                        onRefresh = viewModel::refreshConnectivity
+                    )
+                }
             }
 
             // Mode-specific Frame / Reference Uploads
@@ -324,35 +404,47 @@ fun WorkspaceScreen(
                     contentPadding = PaddingValues(18.dp)
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                        // 1. Duration Selector: 5, 6, 8, 10 seconds
+                        // Duration Selector (strictly derived from active engine capabilities)
                         MinimalSettingRow(label = "Duration") {
+                            val allDurations = MotionAndOpticsPresets.ALL_DURATION_CHOICES
                             Row(
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                listOf(5, 6, 8, 10).forEach { sec ->
+                                allDurations.forEach { sec ->
+                                    val supported = sec in workspace.supportedDurations
                                     StudioOptionPill(
                                         label = "${sec}s",
                                         selected = workspace.durationSeconds == sec,
+                                        enabled = supported,
                                         onClick = { viewModel.updateDuration(sec) },
                                         modifier = Modifier
-                                            .weight(1f)
+                                            .width(62.dp)
                                             .testTag("duration_${sec}s")
                                     )
                                 }
                             }
+                            Text(
+                                text = "${workspace.selectedEngineDisplayName} strictly targets ${workspace.supportedDurations.joinToString(", ") { "${it}s" }} (no frame duplication or slowdown).",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextMuted
+                            )
                         }
 
-                        // 2. Aspect Ratio Selector: 16:9, 9:16, 1:1
+                        // Aspect Ratio Selector (strictly per active engine)
                         MinimalSettingRow(label = "Aspect Ratio") {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 VideoAspectRatio.entries.forEach { ratio ->
+                                    val supported = ratio in workspace.supportedAspectRatios
                                     StudioOptionPill(
                                         label = ratio.label,
                                         selected = workspace.aspectRatio == ratio,
+                                        enabled = supported,
                                         onClick = { viewModel.updateAspectRatio(ratio) },
                                         modifier = Modifier
                                             .weight(1f)
@@ -362,9 +454,9 @@ fun WorkspaceScreen(
                             }
                         }
 
-                        // 3. Video Quality (Resolution): 720p, 1080p (when supported by selected model)
+                        // Resolution Selector (strictly per active engine)
                         if (workspace.supportedResolutions.isNotEmpty()) {
-                            MinimalSettingRow(label = "Video Quality") {
+                            MinimalSettingRow(label = "Resolution") {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -382,20 +474,11 @@ fun WorkspaceScreen(
                                 }
                             }
                         }
-
-                        // 4. Select Model Dropdown
-                        SelectModelDropdown(
-                            engines = workspace.availableEngines,
-                            selectedEngineId = workspace.selectedEngineId,
-                            selectedEngineName = workspace.selectedEngineDisplayName,
-                            onSelectEngine = viewModel::selectEngine,
-                            isOnDevice = workspace.isSelectedEngineOnDevice
-                        )
                     }
                 }
             }
 
-            // 4b. Cinema Mode & Real Film Lens Selector
+            // Cinema Mode & Real Film Lens Selector (separate Motion Control panels removed)
             GlassEntrance(delayMillis = 80) {
                 CinemaModeCard(
                     enabled = workspace.cinemaMode,
@@ -406,8 +489,14 @@ fun WorkspaceScreen(
                     selectedLensGearId = workspace.selectedLensGearId,
                     selectedLensFocalMm = workspace.selectedLensFocalMm,
                     selectedCameraGearId = workspace.selectedCameraGearId,
+                    apertureLook = workspace.apertureLook,
+                    focusBehavior = workspace.focusBehavior,
+                    framingComposition = workspace.framingComposition,
                     onSelectLensGear = viewModel::selectLensGear,
-                    onSelectCameraGear = viewModel::selectCameraGear
+                    onSelectCameraGear = viewModel::selectCameraGear,
+                    onSelectApertureLook = viewModel::updateApertureLook,
+                    onSelectFocusBehavior = viewModel::updateFocusBehavior,
+                    onSelectFramingComposition = viewModel::updateFramingComposition
                 )
             }
 
@@ -482,13 +571,34 @@ fun WorkspaceScreen(
                 onOpenLocalModels = onOpenLocalModels
             )
 
-            // 6. Generate Video 3D Liquid Glass Button (available to both Guest & Registered Users)
+            // 6. Generate Video 3D Liquid Glass Button — strictly gated on real engine readiness
+            val isMobileEngine = workspace.isSelectedEngineOnDevice
+            val engineBlocker = when {
+                !workspace.hasConfirmedVersion -> "Select an engine using the dropdown at the top."
+                isMobileEngine -> {
+                    if (mobileCapability?.supportsLocalGenerativeVideo == true) null
+                    else com.example.data.local.MobileDeviceCapabilityScanner.UNSUPPORTED_MESSAGE
+                }
+                else -> connectivity.readinessBlockerForModel(
+                    modelId = workspace.selectedEngineId,
+                    modelDisplayName = workspace.selectedEngineDisplayName
+                )
+            }
+            val canGenerate = generationState !is GenerationUiState.Generating && engineBlocker == null
+            if (engineBlocker != null && generationState !is GenerationUiState.Generating) {
+                Text(
+                    text = engineBlocker,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = StatusWarning,
+                    modifier = Modifier.padding(horizontal = 4.dp)
+                )
+            }
             GlassGradientButton(
                 onClick = requestNotificationAndGenerate,
-                enabled = generationState !is GenerationUiState.Generating,
+                enabled = canGenerate,
                 shape = RoundedCornerShape(18.dp),
                 height = 56.dp,
-                showEdgeLight = generationState !is GenerationUiState.Generating,
+                showEdgeLight = canGenerate,
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("generate_video_button")
@@ -501,7 +611,13 @@ fun WorkspaceScreen(
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = if (generationState is GenerationUiState.Generating) "Generating..." else "Generate Video",
+                    text = when {
+                        generationState is GenerationUiState.Generating -> "Generating..."
+                        !workspace.hasConfirmedVersion -> "Select Engine First"
+                        isMobileEngine && engineBlocker != null -> "Not Compatible"
+                        engineBlocker != null -> "SERVER OFFLINE"
+                        else -> "Generate Video"
+                    },
                     color = TextOnGradient,
                     style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
                 )
@@ -518,127 +634,124 @@ fun WorkspaceScreen(
     }
 }
 
+
 @Composable
-private fun SelectModelDropdown(
-    engines: List<EngineInfo>,
+private fun LiveConnectionStatusCard(
+    connectivity: LiveConnectivityState,
     selectedEngineId: String,
     selectedEngineName: String,
-    onSelectEngine: (String) -> Unit,
-    isOnDevice: Boolean = false
+    onRefresh: () -> Unit
 ) {
-    var expanded by remember { mutableStateOf(false) }
-    var triggerWidthPx by remember { mutableStateOf(0) }
-    val density = LocalDensity.current
-
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = "Select Model",
-                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                color = TextPrimary
-            )
-            if (isOnDevice) {
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = StatusSuccessContainer.copy(alpha = 0.85f),
-                    border = BorderStroke(1.dp, StatusSuccess.copy(alpha = 0.28f))
-                ) {
-                    Text(
-                        text = "On-Device · Offline",
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                        color = StatusSuccess,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                    )
-                }
-            }
-        }
-
-        Box(modifier = Modifier.fillMaxWidth()) {
-            Surface(
-                onClick = { expanded = !expanded },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(52.dp)
-                    .onGloballyPositioned { coords ->
-                        triggerWidthPx = coords.size.width
-                    }
-                    .testTag("select_model_dropdown"),
-                shape = RoundedCornerShape(14.dp),
-                color = GlassPureWhite.copy(alpha = 0.78f),
-                border = BorderStroke(
-                    width = if (expanded) 1.4.dp else 1.dp,
-                    brush = if (expanded) GlassBrushes.secondaryAccent else Brush.linearGradient(
-                        listOf(GlassBorder, GlassBorderCool)
-                    )
-                )
+    val isReady = connectivity.isModelAvailable(selectedEngineId)
+    val badgeColor = when {
+        isReady -> StatusSuccess
+        connectivity.deviceOnline && connectivity.backendReachable -> StatusWarning
+        else -> StatusError
+    }
+    val badgeBg = when {
+        isReady -> StatusSuccessContainer
+        connectivity.deviceOnline && connectivity.backendReachable -> StatusWarningContainer
+        else -> StatusErrorContainer
+    }
+    GlassCard(
+        shape = RoundedCornerShape(18.dp),
+        elevation = 8.dp,
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("live_connection_status_card")
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Row(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 16.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f)
                 ) {
+                    Box(
+                        modifier = Modifier
+                            .size(9.dp)
+                            .clip(CircleShape)
+                            .background(badgeColor)
+                    )
                     Text(
-                        text = selectedEngineName,
-                        style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
-                        color = TextPrimary,
+                        text = if (isReady) "LUFASH 1.0.0 — SERVER ONLINE" else "SERVER OFFLINE",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                        color = if (isReady) StatusSuccess else badgeColor,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                }
+                IconButton(
+                    onClick = onRefresh,
+                    modifier = Modifier.testTag("refresh_connectivity_button")
+                ) {
                     Icon(
-                        imageVector = if (expanded) {
-                            Icons.Filled.KeyboardArrowUp
-                        } else {
-                            Icons.Filled.KeyboardArrowDown
-                        },
-                        contentDescription = "Select Model",
+                        imageVector = Icons.Filled.Refresh,
+                        contentDescription = "Refresh Connection Status",
                         tint = AccentViolet,
-                        modifier = Modifier.size(22.dp)
+                        modifier = Modifier.size(18.dp)
                     )
                 }
             }
-
-            DropdownMenu(
-                expanded = expanded,
-                onDismissRequest = { expanded = false },
-                modifier = Modifier
-                    .then(
-                        if (triggerWidthPx > 0) {
-                            Modifier.width(with(density) { triggerWidthPx.toDp() })
-                        } else {
-                            Modifier
-                        }
-                    )
-                    .background(GlassPureWhite)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                engines.forEach { engine ->
-                    val isSelected = engine.id == selectedEngineId
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                text = engine.displayName,
-                                style = MaterialTheme.typography.bodyLarge.copy(
-                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal
-                                ),
-                                color = if (isSelected) AccentViolet else TextPrimary
-                            )
-                        },
-                        onClick = {
-                            onSelectEngine(engine.id)
-                            expanded = false
-                        },
-                        modifier = Modifier.testTag("model_option_${engine.id}")
+                StatusMicroPill(
+                    label = if (connectivity.deviceOnline) connectivity.transport.label else "Offline",
+                    ok = connectivity.deviceOnline
+                )
+                StatusMicroPill(
+                    label = when {
+                        !connectivity.backendConfigured -> "No Server URL"
+                        isReady -> "Server Online"
+                        else -> "Server Offline"
+                    },
+                    ok = isReady
+                )
+            }
+            if (!isReady) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = badgeBg.copy(alpha = 0.72f)
+                ) {
+                    Text(
+                        text = connectivity.readinessBlockerForModel(selectedEngineId, selectedEngineName).orEmpty(),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = badgeColor,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                     )
                 }
             }
         }
     }
 }
+
+@Composable
+private fun StatusMicroPill(label: String, ok: Boolean) {
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = (if (ok) StatusSuccessContainer else StatusErrorContainer).copy(alpha = 0.78f),
+        border = BorderStroke(1.dp, (if (ok) StatusSuccess else StatusError).copy(alpha = 0.25f))
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+            color = if (ok) StatusSuccess else StatusError,
+            maxLines = 1,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+        )
+    }
+}
+
+
+
+
 
 @Composable
 private fun StudioTopBar(
@@ -1169,11 +1282,13 @@ private fun StudioOptionPill(
     label: String,
     selected: Boolean,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true
 ) {
     GlassChipPill(
         onClick = onClick,
         selected = selected,
+        enabled = enabled,
         shape = RoundedCornerShape(13.dp),
         modifier = modifier
     ) {
@@ -1182,7 +1297,11 @@ private fun StudioOptionPill(
             style = MaterialTheme.typography.labelMedium.copy(
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
             ),
-            color = if (selected) AccentViolet else TextSecondary,
+            color = when {
+                !enabled -> TextMuted.copy(alpha = 0.55f)
+                selected -> AccentViolet
+                else -> TextSecondary
+            },
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )

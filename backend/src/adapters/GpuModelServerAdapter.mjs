@@ -159,6 +159,24 @@ export class GpuModelServerAdapter {
     const arrayBuffer = await res.arrayBuffer();
     return Buffer.from(arrayBuffer);
   }
+
+  async cancelJob(remoteJobId) {
+    if (!this.isConfigured || !remoteJobId) return false;
+    const baseUrl = this.validateConfiguredEndpoint();
+    try {
+      const res = await this.fetchImpl(
+        `${baseUrl}/v1/lufash/jobs/${encodeURIComponent(remoteJobId)}/cancel`,
+        {
+          method: "POST",
+          headers: this.buildHeaders(),
+          signal: AbortSignal.timeout(Math.min(this.timeoutMs, 10_000)),
+        }
+      );
+      return res.ok;
+    } catch {
+      return false;
+    }
+  }
 }
 
 function isDisallowedHost(hostname) {

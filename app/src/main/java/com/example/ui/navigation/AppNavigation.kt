@@ -659,6 +659,9 @@ private fun MainStudioScaffold(
                             viewModel.retryJob(context, job) {
                                 navController.navigate(PlayerRoute)
                             }
+                        },
+                        onSaveServerUrl = { rawUrl ->
+                            viewModel.saveServerUrl(context, rawUrl)
                         }
                     )
                 }

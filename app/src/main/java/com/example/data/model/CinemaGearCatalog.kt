@@ -284,6 +284,14 @@ object CinemaGearCatalog {
             sensorSummary = "Large Format · 8K VV · 40.96 × 21.60 mm",
             photoResId = R.drawable.cam_panavision_dxl2,
             sourceAttribution = "Official Panavision product photo"
+        ),
+        CinemaCameraGear(
+            id = "imax_framing",
+            brand = "IMAX",
+            model = "Cinema Framing",
+            sensorSummary = "Emulated monumental cinema framing (prompt instruction only)",
+            photoResId = null,
+            sourceAttribution = "Prompt-emulated framing preset"
         )
     )
 

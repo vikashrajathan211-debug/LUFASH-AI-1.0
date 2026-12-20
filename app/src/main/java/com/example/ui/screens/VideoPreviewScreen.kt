@@ -414,6 +414,91 @@ fun VideoPreviewScreen(
             }
         }
 
+        // Quality Control Report Glass Card
+        if (creation.verifiedDurationSeconds != null ||
+            creation.verifiedWidth != null ||
+            creation.verifiedHasAudio != null ||
+            creation.temporalMotionScore != null ||
+            creation.qualityWarnings.isNotEmpty()
+        ) {
+            GlassEntrance(delayMillis = 70) {
+                GlassCard(
+                    shape = RoundedCornerShape(22.dp),
+                    contentPadding = PaddingValues(18.dp),
+                    modifier = Modifier.testTag("preview_quality_report_card")
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = "Quality Control Verification",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                            color = TextPrimary
+                        )
+                        creation.verifiedDurationSeconds?.let { actualSec ->
+                            val matchLabel = when (creation.verifiedDurationMatches) {
+                                true -> "Exact match"
+                                false -> "Mismatch"
+                                null -> "Unverified"
+                            }
+                            Text(
+                                text = "Duration: ${actualSec}s (requested ${creation.durationSeconds}s) · $matchLabel",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (creation.verifiedDurationMatches == false) {
+                                    com.example.ui.theme.StatusError
+                                } else {
+                                    TextSecondary
+                                }
+                            )
+                        }
+                        if (creation.verifiedWidth != null && creation.verifiedHeight != null) {
+                            val fpsPart = creation.verifiedFps?.let { " · $it FPS" }.orEmpty()
+                            Text(
+                                text = "Resolution: ${creation.verifiedWidth}×${creation.verifiedHeight}$fpsPart",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextSecondary
+                            )
+                        }
+                        creation.verifiedHasAudio?.let { hasAudio ->
+                            Text(
+                                text = "Audio track: ${if (hasAudio) "Present" else "Not present"}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextSecondary
+                            )
+                        }
+                        creation.temporalMotionScore?.let { score ->
+                            val motionLabel = if (creation.likelyStaticOrZoomOnly == true) {
+                                "Low variation — check for static/zoom-only output"
+                            } else {
+                                "Temporal frame motion detected"
+                            }
+                            Text(
+                                text = "Motion check: $motionLabel (score $score)",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (creation.likelyStaticOrZoomOnly == true) {
+                                    com.example.ui.theme.StatusWarning
+                                } else {
+                                    com.example.ui.theme.StatusSuccess
+                                }
+                            )
+                        }
+                        if (creation.providerTaskId.isNotBlank()) {
+                            Text(
+                                text = "Provider Task ID: ${creation.providerTaskId}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = com.example.ui.theme.TextMuted
+                            )
+                        }
+                        creation.qualityWarnings.forEach { warn ->
+                            Text(
+                                text = "Warning: $warn",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = com.example.ui.theme.StatusWarning
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         // Action Buttons: Download, Save to My Creations, Generate Again
         Row(
             modifier = Modifier.fillMaxWidth(),

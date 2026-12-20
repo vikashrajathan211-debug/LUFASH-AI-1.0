@@ -485,14 +485,14 @@ fun LocalModelsScreen(
                             color = TextPrimary
                         )
                         Text(
-                            text = "Ready Offline Now: Guest Mode, isolated local storage, Image-to-Video (MediaCodec tiled MP4), First/Last Frame transitions, Multi-Reference OmniFrame storyboard MP4 with tone consistency, live progress, notifications & thermal guard.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = StatusSuccess
-                        )
-                        Text(
-                            text = "Requires Native Diffusion Runtime: Pure Text-to-Video neural live-action synthesis requires both quantized weights (e.g. SD 1.5 Q4_K_M + AnimateDiff) and a compiled native runtime (stable-diffusion.cpp Vulkan or LiteRT NeuroPilot) linked into the APK. Qualcomm QNN is incompatible with MediaTek Dimensity 7050.",
+                            text = "Diagnostic Hardware Probe Only: LUFASH 1.0.0 disables offline slideshow/Ken Burns video rendering so the app never fakes AI motion. Your device does not currently support this local video-generation model.",
                             style = MaterialTheme.typography.bodySmall,
                             color = StatusWarning
+                        )
+                        Text(
+                            text = "For genuine AI video generation, configure your own self-hosted LUFASH 1.0.0 — SERVER in Settings, or wait for a compatible quantized neural video runtime to be bundled in LUFASH 1.0.0 — MOBILE DEVICE. No third-party video providers or cloud fallbacks are used.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary
                         )
                     }
                 }

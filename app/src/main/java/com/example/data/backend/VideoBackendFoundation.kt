@@ -34,19 +34,52 @@ data class ValidatedUploadPayload(
     val byteLength: Int = 0
 )
 
+data class BackendProviderStatus(
+    val configured: Boolean,
+    val label: String = "",
+    val missingEnvKeys: List<String> = emptyList()
+)
+
+data class BackendHealthSnapshot(
+    val ok: Boolean,
+    val serverStatus: String = "SERVER OFFLINE",
+    val providers: Map<String, BackendProviderStatus>,
+    val availableModelIds: List<String>,
+    val configuredProviderCount: Int,
+    val timestamp: String
+)
+
+data class BackendModelAvailability(
+    val id: String,
+    val provider: String,
+    val displayName: String,
+    val available: Boolean,
+    val missingEnvKeys: List<String>
+)
+
 data class StructuredBackendRequest(
     val modelId: String,
     val mode: String,
     val originalPrompt: String,
     val enhancedPrompt: String?,
+    val negativePrompt: String = "",
     val durationSeconds: Int,
     val aspectRatio: String,
     val resolution: String,
+    val generateAudio: Boolean = true,
     val firstFrameUploadId: String?,
     val lastFrameUploadId: String?,
     val referenceUploads: List<Pair<String, String>>,
     val cinemaMode: Boolean = false,
     val lensMm: String? = null,
+    val cameraProfileId: String? = null,
+    val lensProfileId: String? = null,
+    val apertureLook: String = "",
+    val focusBehavior: String = "",
+    val framingComposition: String = "",
+    val subjectMotion: String = "",
+    val environmentalMotion: String = "",
+    val cameraMovement: String = "",
     val characterLock: Boolean = false
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
@@ -56,9 +89,13 @@ data class StructuredBackendRequest(
         if (!enhancedPrompt.isNullOrBlank()) {
             put("enhancedPrompt", enhancedPrompt)
         }
+        if (negativePrompt.isNotBlank()) {
+            put("negativePrompt", negativePrompt)
+        }
         put("durationSeconds", durationSeconds)
         put("aspectRatio", aspectRatio)
         put("resolution", resolution)
+        put("generateAudio", generateAudio)
         if (!firstFrameUploadId.isNullOrBlank()) {
             put("firstFrameUploadId", firstFrameUploadId)
         }
@@ -75,9 +112,17 @@ data class StructuredBackendRequest(
             }
             put("referenceImages", refs)
         }
+        if (subjectMotion.isNotBlank()) put("subjectMotion", subjectMotion)
+        if (environmentalMotion.isNotBlank()) put("environmentalMotion", environmentalMotion)
+        if (cameraMovement.isNotBlank()) put("cameraMovement", cameraMovement)
         put("cinemaMode", cinemaMode)
-        if (cinemaMode && !lensMm.isNullOrBlank()) {
-            put("lensMm", lensMm)
+        if (cinemaMode) {
+            if (!lensMm.isNullOrBlank()) put("lensMm", lensMm)
+            if (!cameraProfileId.isNullOrBlank()) put("cameraProfileId", cameraProfileId)
+            if (!lensProfileId.isNullOrBlank()) put("lensProfileId", lensProfileId)
+            if (apertureLook.isNotBlank()) put("apertureLook", apertureLook)
+            if (focusBehavior.isNotBlank()) put("focusBehavior", focusBehavior)
+            if (framingComposition.isNotBlank()) put("framingComposition", framingComposition)
         }
         put("characterLock", characterLock)
     }
@@ -91,7 +136,12 @@ data class BackendJobSnapshot(
     val errorMessage: String?,
     val estimatedRemainingSeconds: Int? = null,
     val progressPercent: Int? = null,
-    val stage: String? = null
+    val stage: String? = null,
+    val providerTaskId: String = "",
+    val provider: String = "",
+    val startedAt: String? = null,
+    val completedAt: String? = null,
+    val mediaVerification: com.example.data.model.MediaQualityReport? = null
 )
 
 class FileUploadManager(
@@ -259,14 +309,24 @@ class GenerationRequestManager {
             mode = request.mode.name,
             originalPrompt = original,
             enhancedPrompt = request.enhancedPrompt?.trim()?.takeIf { it.isNotBlank() && it != original },
+            negativePrompt = request.negativePrompt.trim(),
             durationSeconds = request.durationSeconds,
             aspectRatio = request.aspectRatio.label,
             resolution = request.resolution.label,
+            generateAudio = request.generateAudio,
             firstFrameUploadId = firstFrameUploadId,
             lastFrameUploadId = lastFrameUploadId,
             referenceUploads = referenceUploads,
             cinemaMode = request.cinemaMode,
             lensMm = if (request.cinemaMode) request.lensMm else null,
+            cameraProfileId = if (request.cinemaMode) request.cameraProfileId else null,
+            lensProfileId = if (request.cinemaMode) request.lensProfileId else null,
+            apertureLook = if (request.cinemaMode) request.apertureLook else "",
+            focusBehavior = if (request.cinemaMode) request.focusBehavior else "",
+            framingComposition = if (request.cinemaMode) request.framingComposition else "",
+            subjectMotion = request.characterMovement.trim(),
+            environmentalMotion = request.environmentalMotion.trim(),
+            cameraMovement = request.cameraMovement.trim(),
             characterLock = request.characterLock
         )
     }
@@ -276,10 +336,129 @@ class VideoGenerationApi(
     private val client: OkHttpClient = defaultHttpClient()
 ) {
     val backendBaseUrl: String
-        get() = BuildConfig.VIDEO_BACKEND_URL.trim().trimEnd('/')
+        get() = ServerConfigStore.effectiveServerUrl()
 
     val isBackendConfigured: Boolean
         get() = backendBaseUrl.isNotEmpty()
+
+    private fun Request.Builder.applyOptionalServerKey(): Request.Builder {
+        val key = ServerConfigStore.effectiveServerAccessKey()
+        if (key.isNotEmpty()) {
+            addHeader("X-Lufash-Server-Key", key)
+        }
+        return this
+    }
+
+    suspend fun fetchHealth(baseUrl: String): BackendHealthSnapshot = withContext(Dispatchers.IO) {
+        val req = Request.Builder()
+            .url("$baseUrl/api/v1/health")
+            .applyOptionalServerKey()
+            .get()
+            .build()
+
+        client.newCall(req).execute().use { res ->
+            val str = res.body?.string().orEmpty()
+            if (!res.isSuccessful) {
+                throw BackendApiException.fromResponse(res.code, str)
+            }
+            val json = JSONObject(str)
+            val providersObj = json.optJSONObject("providers") ?: JSONObject()
+            val providerMap = mutableMapOf<String, BackendProviderStatus>()
+            val keys = providersObj.keys()
+            while (keys.hasNext()) {
+                val key = keys.next()
+                val pObj = providersObj.optJSONObject(key)
+                if (pObj != null) {
+                    val missingArr = pObj.optJSONArray("missingEnvKeys") ?: JSONArray()
+                    val missingList = buildList {
+                        for (i in 0 until missingArr.length()) {
+                            missingArr.optString(i)?.takeIf { it.isNotBlank() }?.let(::add)
+                        }
+                    }
+                    providerMap[key] = BackendProviderStatus(
+                        configured = pObj.optBoolean("configured", false),
+                        label = pObj.optString("label", key),
+                        missingEnvKeys = missingList
+                    )
+                }
+            }
+            val availableArr = json.optJSONArray("availableModelIds") ?: JSONArray()
+            val availableIds = buildList {
+                for (i in 0 until availableArr.length()) {
+                    availableArr.optString(i)?.takeIf { it.isNotBlank() }?.let(::add)
+                }
+            }
+            val serverStatus = json.optString(
+                "serverStatus",
+                if (availableIds.isNotEmpty()) "ONLINE" else "SERVER OFFLINE"
+            )
+            BackendHealthSnapshot(
+                ok = json.optBoolean("ok", true),
+                serverStatus = serverStatus,
+                providers = providerMap,
+                availableModelIds = availableIds,
+                configuredProviderCount = json.optInt("configuredProviderCount", availableIds.size),
+                timestamp = json.optString("timestamp", "")
+            )
+        }
+    }
+
+    suspend fun fetchModels(baseUrl: String): List<BackendModelAvailability> = withContext(Dispatchers.IO) {
+        val req = Request.Builder()
+            .url("$baseUrl/api/v1/models")
+            .applyOptionalServerKey()
+            .get()
+            .build()
+
+        client.newCall(req).execute().use { res ->
+            val str = res.body?.string().orEmpty()
+            if (!res.isSuccessful) {
+                throw BackendApiException.fromResponse(res.code, str)
+            }
+            val arr = JSONObject(str).optJSONArray("models") ?: JSONArray()
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val m = arr.optJSONObject(i) ?: continue
+                    val missingArr = m.optJSONArray("missingEnvKeys") ?: JSONArray()
+                    val missing = buildList {
+                        for (j in 0 until missingArr.length()) {
+                            missingArr.optString(j)?.takeIf { it.isNotBlank() }?.let(::add)
+                        }
+                    }
+                    add(
+                        BackendModelAvailability(
+                            id = m.optString("id", ""),
+                            provider = m.optString("provider", ""),
+                            displayName = m.optString("displayName", ""),
+                            available = m.optBoolean("available", false),
+                            missingEnvKeys = missing
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    suspend fun cancelJob(
+        baseUrl: String,
+        idToken: String,
+        jobId: String
+    ): BackendJobSnapshot = withContext(Dispatchers.IO) {
+        val req = Request.Builder()
+            .url("$baseUrl/api/v1/videos/jobs/$jobId/cancel")
+            .addHeader("Authorization", "Bearer $idToken")
+            .applyOptionalServerKey()
+            .post("{}".toRequestBody(JSON_MEDIA_TYPE))
+            .build()
+
+        client.newCall(req).execute().use { res ->
+            val str = res.body?.string().orEmpty()
+            if (!res.isSuccessful) {
+                throw BackendApiException.fromResponse(res.code, str)
+            }
+            parseJobSnapshot(JSONObject(str))
+        }
+    }
 
     suspend fun uploadImage(
         baseUrl: String,
@@ -295,6 +474,7 @@ class VideoGenerationApi(
         val req = Request.Builder()
             .url("$baseUrl/api/v1/uploads")
             .addHeader("Authorization", "Bearer $idToken")
+            .applyOptionalServerKey()
             .post(json.toString().toRequestBody(JSON_MEDIA_TYPE))
             .build()
 
@@ -317,6 +497,7 @@ class VideoGenerationApi(
         val req = Request.Builder()
             .url("$baseUrl/api/v1/videos/generate")
             .addHeader("Authorization", "Bearer $idToken")
+            .applyOptionalServerKey()
             .post(payload.toJson().toString().toRequestBody(JSON_MEDIA_TYPE))
             .build()
 
@@ -337,6 +518,7 @@ class VideoGenerationApi(
         val req = Request.Builder()
             .url("$baseUrl/api/v1/videos/jobs/$jobId")
             .addHeader("Authorization", "Bearer $idToken")
+            .applyOptionalServerKey()
             .get()
             .build()
 
@@ -357,6 +539,7 @@ class VideoGenerationApi(
         val req = Request.Builder()
             .url("$baseUrl/api/v1/videos/jobs/$jobId/retry")
             .addHeader("Authorization", "Bearer $idToken")
+            .applyOptionalServerKey()
             .post("{}".toRequestBody(JSON_MEDIA_TYPE))
             .build()
 
@@ -376,6 +559,7 @@ class VideoGenerationApi(
         val req = Request.Builder()
             .url("$baseUrl/api/v1/videos/history")
             .addHeader("Authorization", "Bearer $idToken")
+            .applyOptionalServerKey()
             .get()
             .build()
 
@@ -405,6 +589,7 @@ class VideoGenerationApi(
         val req = Request.Builder()
             .url(resolvedUrl)
             .addHeader("Authorization", "Bearer $idToken")
+            .applyOptionalServerKey()
             .get()
             .build()
         client.newCall(req).execute().use { res ->
@@ -437,7 +622,34 @@ class VideoGenerationApi(
             else -> -1
         }
         val rawStage = json.optString("stage", "").trim().uppercase()
-            .takeIf { it in setOf("PROCESSING", "RENDERING", "FINALIZING", "COMPLETED", "FAILED") }
+            .takeIf { it in ALLOWED_STAGES }
+        val mvObj = json.optJSONObject("mediaVerification")
+        val mediaVerification = mvObj?.let { mv ->
+            val warnArr = mv.optJSONArray("warnings") ?: JSONArray()
+            val warns = buildList {
+                for (i in 0 until warnArr.length()) {
+                    warnArr.optString(i)?.takeIf { it.isNotBlank() }?.let(::add)
+                }
+            }
+            com.example.data.model.MediaQualityReport(
+                validMp4 = mv.optBoolean("validMp4", false),
+                actualDurationSeconds = if (mv.has("actualDurationSeconds") && !mv.isNull("actualDurationSeconds")) {
+                    mv.optDouble("actualDurationSeconds")
+                } else null,
+                requestedDurationSeconds = if (mv.has("requestedDurationSeconds") && !mv.isNull("requestedDurationSeconds")) {
+                    mv.optInt("requestedDurationSeconds")
+                } else null,
+                durationMatches = if (mv.has("durationMatches") && !mv.isNull("durationMatches")) {
+                    mv.optBoolean("durationMatches")
+                } else null,
+                width = if (mv.has("width") && !mv.isNull("width")) mv.optInt("width") else null,
+                height = if (mv.has("height") && !mv.isNull("height")) mv.optInt("height") else null,
+                fps = if (mv.has("fps") && !mv.isNull("fps")) mv.optDouble("fps") else null,
+                hasAudio = if (mv.has("hasAudio") && !mv.isNull("hasAudio")) mv.optBoolean("hasAudio") else null,
+                verificationMethod = mv.optString("verificationMethod", "server"),
+                warnings = warns
+            )
+        }
         return BackendJobSnapshot(
             jobId = json.optString("jobId", ""),
             status = JobStatus.safeValueOf(json.optString("status", JobStatus.WAITING.name)),
@@ -446,12 +658,33 @@ class VideoGenerationApi(
             errorMessage = errObj?.optString("message"),
             estimatedRemainingSeconds = rawEta.takeIf { it >= 0 },
             progressPercent = rawProgress.takeIf { it in 0..100 },
-            stage = rawStage
+            stage = rawStage,
+            providerTaskId = json.optString("providerTaskId", ""),
+            provider = json.optString("provider", ""),
+            startedAt = json.optString("startedAt", "").takeIf { it.isNotBlank() && it != "null" },
+            completedAt = json.optString("completedAt", "").takeIf { it.isNotBlank() && it != "null" },
+            mediaVerification = mediaVerification
         )
     }
 
     companion object {
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
+        private val ALLOWED_STAGES = setOf(
+            "CONNECTING",
+            "UPLOADING_REFERENCES",
+            "QUEUED",
+            "ACCEPTED",
+            "PROCESSING",
+            "GENERATING_FRAMES",
+            "GENERATING_AUDIO",
+            "RENDERING",
+            "FINALIZING",
+            "DOWNLOADING",
+            "VERIFYING_MP4",
+            "COMPLETED",
+            "FAILED",
+            "CANCELLED"
+        )
 
         fun defaultHttpClient(): OkHttpClient = OkHttpClient.Builder()
             .connectTimeout(30, TimeUnit.SECONDS)
@@ -462,12 +695,15 @@ class VideoGenerationApi(
 }
 
 class GenerationStatusManager {
-    fun progressForStatus(status: JobStatus, pollAttempt: Int = 1): Int = when (status) {
-        JobStatus.WAITING -> 15
-        JobStatus.QUEUED -> 15
-        JobStatus.PROCESSING -> (30 + pollAttempt * 2).coerceIn(30, 88)
+    /**
+     * Never invents fake progress percentages.
+     * Returns 100 only on verified COMPLETED, and null whenever the provider
+     * omits an explicit numeric percentage.
+     */
+    fun progressForStatus(status: JobStatus): Int? = when (status) {
         JobStatus.COMPLETED -> 100
-        JobStatus.FAILED -> 0
+        JobStatus.FAILED, JobStatus.CANCELLED -> 0
+        JobStatus.WAITING, JobStatus.QUEUED, JobStatus.PROCESSING -> null
     }
 }
 

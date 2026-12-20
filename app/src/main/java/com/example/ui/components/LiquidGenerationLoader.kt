@@ -635,8 +635,11 @@ fun CinematicVideoLoadingScreen(
     onBackCancel: () -> Unit,
     modifier: Modifier = Modifier,
     jobId: String = "",
+    providerTaskId: String = "",
+    startedAtMillis: Long = System.currentTimeMillis(),
+    connectionWarning: String? = null,
     thumbnailUri: String? = null,
-    stage: String = "PROCESSING",
+    stage: String = "CONNECTING",
     progressPercent: Int? = null,
     statusMessage: String = "",
     errorMessage: String? = null,
@@ -650,21 +653,18 @@ fun CinematicVideoLoadingScreen(
     val context = LocalContext.current
     val reducedMotion = remember(context) { isLowPerformanceOrReducedMotion(context) }
 
-    // Track real backend ETA smoothly without inventing an estimate when null.
-    val displayedSecondsState = androidx.compose.runtime.remember {
-        androidx.compose.runtime.mutableStateOf(estimatedRemainingSeconds?.coerceAtLeast(0))
+    // Real live elapsed generation timer (MM:SS) derived strictly from actual start time.
+    val elapsedSecondsState = androidx.compose.runtime.remember(startedAtMillis) {
+        androidx.compose.runtime.mutableStateOf(
+            ((System.currentTimeMillis() - startedAtMillis) / 1000L).coerceAtLeast(0L).toInt()
+        )
     }
-    androidx.compose.runtime.LaunchedEffect(estimatedRemainingSeconds) {
-        if (estimatedRemainingSeconds == null) {
-            displayedSecondsState.value = null
-            return@LaunchedEffect
-        }
-        var current = estimatedRemainingSeconds.coerceAtLeast(0)
-        displayedSecondsState.value = current
-        while (current > 0) {
+    androidx.compose.runtime.LaunchedEffect(startedAtMillis, stage) {
+        val term = stage.uppercase() in setOf("COMPLETED", "FAILED", "CANCELLED")
+        if (term) return@LaunchedEffect
+        while (true) {
+            elapsedSecondsState.value = ((System.currentTimeMillis() - startedAtMillis) / 1000L).coerceAtLeast(0L).toInt()
             kotlinx.coroutines.delay(1_000L)
-            current -= 1
-            displayedSecondsState.value = current
         }
     }
 
@@ -882,10 +882,33 @@ fun CinematicVideoLoadingScreen(
                         modifier = Modifier.testTag("timeline_job_id_badge")
                     ) {
                         Text(
-                            text = "JOB · ${jobId.take(16)}",
+                            text = buildString {
+                                append("JOB · ${jobId.take(16)}")
+                                if (providerTaskId.isNotBlank()) {
+                                    append(" · TASK ${providerTaskId.takeLast(8)}")
+                                }
+                            },
                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                             color = Color(0xFFD6E2FF),
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                        )
+                    }
+                }
+                if (!connectionWarning.isNullOrBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = StatusWarning.copy(alpha = 0.24f),
+                        border = BorderStroke(1.dp, StatusWarning.copy(alpha = 0.55f)),
+                        modifier = Modifier
+                            .padding(horizontal = 12.dp)
+                            .testTag("timeline_connection_warning")
+                    ) {
+                        Text(
+                            text = connectionWarning,
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = crystalWhite,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                         )
                     }
                 }
@@ -909,10 +932,11 @@ fun CinematicVideoLoadingScreen(
                 }
             }
 
-            // 2. Large Animated 3D Circular Liquid-Glass Timer in the center
-            val etaSeconds = displayedSecondsState.value
+            // 2. Large Animated 3D Circular Liquid-Glass Elapsed Timer in the center
+            val etaSeconds = estimatedRemainingSeconds?.coerceAtLeast(0)
+            val elapsedSeconds = elapsedSecondsState.value
             val normalizedStage = stage.uppercase()
-            val isFailed = normalizedStage == "FAILED"
+            val isFailed = normalizedStage == "FAILED" || normalizedStage == "CANCELLED"
             val validPercent = progressPercent?.coerceIn(0, 100)
 
             Box(
@@ -1106,53 +1130,64 @@ fun CinematicVideoLoadingScreen(
                             textAlign = TextAlign.Center,
                             modifier = Modifier.testTag("cinematic_timer_percent")
                         )
-                    } else if (etaSeconds != null) {
                         Text(
-                            text = "Estimated Time",
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+                            text = "Elapsed ${formatEstimatedMmSs(elapsedSeconds)}",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = Color(0xFFBFD4FF),
+                            modifier = Modifier.testTag("cinematic_timer_elapsed")
+                        )
+                    } else {
+                        Text(
+                            text = "ELAPSED",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                             color = Color(0xFFBFD4FF),
                             textAlign = TextAlign.Center
                         )
                         Text(
-                            text = formatEstimatedMmSs(etaSeconds),
+                            text = formatEstimatedMmSs(elapsedSeconds),
                             style = MaterialTheme.typography.headlineLarge.copy(fontWeight = FontWeight.Bold),
                             color = crystalWhite,
                             textAlign = TextAlign.Center,
-                            modifier = Modifier.testTag("cinematic_timer_countdown")
+                            modifier = Modifier.testTag("cinematic_timer_elapsed")
                         )
-                    } else {
-                        androidx.compose.material3.CircularProgressIndicator(
-                            modifier = Modifier.size(28.dp),
-                            color = liquidCyan,
-                            trackColor = crystalWhite.copy(alpha = 0.14f),
-                            strokeWidth = 3.dp
-                        )
+                    }
+
+                    if (!isFailed) {
                         Text(
-                            text = "Estimated time unavailable",
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                            color = crystalWhite,
+                            text = if (etaSeconds != null) {
+                                "Provider ETA ${formatEstimatedMmSs(etaSeconds)}"
+                            } else {
+                                "Estimated completion unavailable"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color(0xFFBFD4FF),
                             textAlign = TextAlign.Center,
                             modifier = Modifier.testTag("cinematic_timer_unavailable")
                         )
                     }
 
-                    if (!isFailed && validPercent != null && etaSeconds != null) {
-                        Text(
-                            text = "ETA ${formatEstimatedMmSs(etaSeconds)}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color(0xFFBFD4FF)
-                        )
-                    }
-
                     Text(
                         text = when (normalizedStage) {
-                            "CHECKING_RESOURCES" -> "Checking device resources..."
-                            "LOADING_FRAMES" -> "Loading & preparing frames..."
-                            "RENDERING", "ENCODING_MP4" -> "Rendering frames..."
-                            "FINALIZING" -> "Finalizing MP4 video..."
+                            "ANALYZING_PROMPT" -> "Analyzing prompt..."
+                            "SCANNING_CHARACTER" -> "Scanning reference character..."
+                            "BUILDING_MOTION_PLAN" -> "Building motion plan..."
+                            "PREPARING_TIMELINE" -> "Preparing timeline..."
+                            "SCANNING_DEVICE" -> "Scanning device hardware..."
+                            "CHECKING_COMPATIBILITY" -> "Checking model compatibility..."
+                            "CONNECTING" -> "Connecting to Lufash server..."
+                            "UPLOADING_REFERENCES" -> "Uploading reference frames..."
+                            "QUEUED" -> "Waiting in server queue..."
+                            "ACCEPTED" -> "Accepted by Lufash server..."
+                            "GENERATING_FRAMES" -> "Generating video..."
+                            "RENDERING", "ENCODING_MP4" -> "Generating video..."
+                            "INSPECTING_VIDEO", "VERIFYING_MP4" -> "Inspecting video..."
+                            "EXPORTING_MP4" -> "Exporting MP4..."
+                            "FINALIZING" -> "Finalizing video..."
+                            "DOWNLOADING" -> "Downloading MP4..."
                             "COMPLETED" -> "Completed!"
-                            "FAILED" -> errorMessage?.take(72) ?: "Check device resources & retry."
-                            else -> "Your video is being created..."
+                            "CANCELLED" -> "Cancelled"
+                            "FAILED" -> errorMessage?.take(72) ?: "Generation failed. Check engine status and retry."
+                            else -> "Processing..."
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = Color(0xFFD6E2FF).copy(alpha = 0.90f),
@@ -1180,16 +1215,16 @@ fun CinematicVideoLoadingScreen(
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         val steps = listOf(
-                            "PROCESSING" to "Processing",
-                            "RENDERING" to "Rendering",
-                            "FINALIZING" to "Finalizing",
+                            "QUEUED" to "Queued",
+                            "PROCESSING" to "Generating",
+                            "VERIFYING_MP4" to "Verifying",
                             "COMPLETED" to "Completed"
                         )
                         val activeIndex = when (normalizedStage) {
                             "COMPLETED" -> 3
-                            "FINALIZING" -> 2
-                            "RENDERING", "ENCODING_MP4" -> 1
-                            "FAILED" -> 1
+                            "DOWNLOADING", "VERIFYING_MP4", "FINALIZING" -> 2
+                            "PROCESSING", "GENERATING_FRAMES", "GENERATING_AUDIO", "RENDERING", "ENCODING_MP4", "ACCEPTED" -> 1
+                            "FAILED", "CANCELLED" -> 1
                             else -> 0
                         }
                         Row(
@@ -1240,13 +1275,8 @@ fun CinematicVideoLoadingScreen(
                             )
                         }
 
-                        val isLocalJob = jobId.startsWith("local_")
                         Text(
-                            text = if (isLocalJob) {
-                                "Generation runs locally on your device. You can continue in background and we'll notify you when it finishes."
-                            } else {
-                                "Generation runs on the server. You can continue in background and we'll notify you when it finishes."
-                            },
+                            text = "Generation runs on the remote AI provider via your secure backend. Numeric progress is shown only when reported by the provider.",
                             style = MaterialTheme.typography.labelSmall,
                             color = Color(0xFF9DB4E0),
                             textAlign = TextAlign.Center,

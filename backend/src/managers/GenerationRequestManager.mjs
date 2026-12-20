@@ -1,4 +1,9 @@
 import { ValidationError } from "../errors/ErrorHandlingSystem.mjs";
+import {
+  buildCinematicPromptInstructions,
+  findModelSpec,
+  VIDEO_MODEL_REGISTRY,
+} from "../models/VideoModelRegistry.mjs";
 
 export const SUPPORTED_MODES = Object.freeze([
   "TEXT_TO_VIDEO",
@@ -8,10 +13,10 @@ export const SUPPORTED_MODES = Object.freeze([
   "CHARACTER_REFERENCE",
 ]);
 
-export const SUPPORTED_DURATIONS = Object.freeze([5, 6, 8, 10]);
+export const SUPPORTED_DURATIONS = Object.freeze([4, 5, 6, 8, 10, 12, 15]);
 export const SUPPORTED_ASPECT_RATIOS = Object.freeze(["16:9", "9:16", "1:1"]);
-export const SUPPORTED_QUALITIES = Object.freeze(["720p", "1080p"]);
-export const SUPPORTED_LENSES = Object.freeze(["14", "24", "35", "50", "85", "135"]);
+export const SUPPORTED_QUALITIES = Object.freeze(["480p", "720p", "1080p", "4k"]);
+export const SUPPORTED_LENSES = Object.freeze(["14", "18", "24", "35", "50", "85", "100", "135", "anamorphic"]);
 export const LUFASH_MODEL_ID = "lufash_1_0";
 export const LUFASH_MODEL_NAME = "Lufash 1.0";
 export const MAX_REFERENCE_IMAGES = 5;
@@ -29,9 +34,21 @@ export class GenerationRequestManager {
     }
 
     const modelRaw = String(rawPayload.model || LUFASH_MODEL_ID).trim();
-    if (modelRaw !== LUFASH_MODEL_ID && modelRaw !== LUFASH_MODEL_NAME) {
+    const spec =
+      modelRaw === LUFASH_MODEL_NAME
+        ? findModelSpec(LUFASH_MODEL_ID)
+        : findModelSpec(modelRaw);
+
+    if (!spec) {
+      const supportedIds = VIDEO_MODEL_REGISTRY.map((m) => m.id).join(", ");
       throw new ValidationError(
-        `Unsupported model "${modelRaw}". Only ${LUFASH_MODEL_NAME} is supported.`
+        `Unsupported model "${modelRaw}". Choose one of: ${supportedIds}.`
+      );
+    }
+
+    if (!spec.supportedModes.includes(mode)) {
+      throw new ValidationError(
+        `${spec.displayName} does not support ${mode}. Supported modes: ${spec.supportedModes.join(", ")}.`
       );
     }
 
@@ -49,19 +66,31 @@ export class GenerationRequestManager {
         ? enhancedPromptRaw.trim().slice(0, 2000)
         : null;
 
-    const durationSeconds = Number(rawPayload.durationSeconds ?? 8);
-    if (!Number.isInteger(durationSeconds) || !SUPPORTED_DURATIONS.includes(durationSeconds)) {
-      throw new ValidationError("Duration must be 5, 6, 8, or 10 seconds.");
+    const negativePrompt =
+      typeof rawPayload.negativePrompt === "string"
+        ? rawPayload.negativePrompt.trim().slice(0, 600)
+        : "";
+
+    const durationSeconds = Number(rawPayload.durationSeconds ?? spec.defaultDuration ?? 8);
+    if (!Number.isInteger(durationSeconds) || !spec.supportedDurations.includes(durationSeconds)) {
+      throw new ValidationError(
+        `${spec.displayName} strictly supports durations: ${spec.supportedDurations.join(", ")}s (requested ${durationSeconds}s). Never padded or shortened silently.`
+      );
     }
 
-    const aspectRatio = String(rawPayload.aspectRatio || "16:9").trim();
-    if (!SUPPORTED_ASPECT_RATIOS.includes(aspectRatio)) {
-      throw new ValidationError("Aspect ratio must be 16:9, 9:16, or 1:1.");
+    const aspectRatio = String(rawPayload.aspectRatio || spec.supportedAspectRatios[0] || "16:9").trim();
+    if (!spec.supportedAspectRatios.includes(aspectRatio)) {
+      throw new ValidationError(
+        `${spec.displayName} does not support aspect ratio ${aspectRatio}. Supported: ${spec.supportedAspectRatios.join(", ")}.`
+      );
     }
 
-    const resolution = String(rawPayload.resolution || rawPayload.quality || "720p").trim();
-    if (!SUPPORTED_QUALITIES.includes(resolution)) {
-      throw new ValidationError("Video quality must be 720p or 1080p.");
+    const resolution = String(rawPayload.resolution || rawPayload.quality || "720p").trim().toLowerCase();
+    const normalizedResolution = resolution === "4k" ? "4k" : resolution;
+    if (!spec.supportedResolutions.includes(normalizedResolution)) {
+      throw new ValidationError(
+        `${spec.displayName} does not support resolution ${normalizedResolution}. Supported: ${spec.supportedResolutions.join(", ")}.`
+      );
     }
 
     const firstFrameRef = normalizeUploadOrBase64(
@@ -75,9 +104,15 @@ export class GenerationRequestManager {
     const rawReferences = Array.isArray(rawPayload.referenceImages)
       ? rawPayload.referenceImages
       : [];
+    const maxRefs = Math.min(MAX_REFERENCE_IMAGES, spec.maxReferenceImages);
     if (rawReferences.length > MAX_REFERENCE_IMAGES) {
       throw new ValidationError(
         `Maximum ${MAX_REFERENCE_IMAGES} images allowed. Received ${rawReferences.length} reference images.`
+      );
+    }
+    if (rawReferences.length > maxRefs) {
+      throw new ValidationError(
+        `${spec.displayName} supports up to ${maxRefs} reference image(s). Received ${rawReferences.length}.`
       );
     }
     const referenceImages = rawReferences
@@ -104,33 +139,84 @@ export class GenerationRequestManager {
 
     const cinemaMode = Boolean(rawPayload.cinemaMode);
     let lensMm = null;
+    let lensProfileId = "";
+    let cameraProfileId = "";
+    let apertureLook = "";
+    let focusBehavior = "";
+    let framingComposition = "";
     if (cinemaMode) {
-      const candidateLens = rawPayload.lensMm != null ? String(rawPayload.lensMm).trim() : "";
-      if (!SUPPORTED_LENSES.includes(candidateLens)) {
+      const candidateLens = rawPayload.lensMm != null ? String(rawPayload.lensMm).trim().toLowerCase() : "";
+      if (candidateLens && !SUPPORTED_LENSES.includes(candidateLens)) {
         throw new ValidationError(
-          `Unsupported cinema lens "${candidateLens || "empty"}". Choose one of: ${SUPPORTED_LENSES.join(", ")}mm.`
+          `Unsupported cinema lens "${candidateLens}". Choose one of: ${SUPPORTED_LENSES.join(", ")}.`
         );
       }
-      lensMm = candidateLens;
+      lensMm = candidateLens || null;
+      lensProfileId = String(rawPayload.lensProfileId || "").trim().slice(0, 64);
+      cameraProfileId = String(rawPayload.cameraProfileId || "").trim().slice(0, 64);
+      apertureLook = String(rawPayload.apertureLook || "").trim().slice(0, 120);
+      focusBehavior = String(rawPayload.focusBehavior || "").trim().slice(0, 120);
+      framingComposition = String(rawPayload.framingComposition || "").trim().slice(0, 160);
     }
+
+    const subjectMotion = String(rawPayload.subjectMotion || "").trim().slice(0, 300);
+    const environmentalMotion = String(rawPayload.environmentalMotion || "").trim().slice(0, 300);
+    const cameraMovement = String(rawPayload.cameraMovement || "").trim().slice(0, 200);
+    const generateAudio =
+      rawPayload.generateAudio === undefined
+        ? Boolean(spec.supportsNativeAudio)
+        : Boolean(rawPayload.generateAudio) && Boolean(spec.supportsNativeAudio);
+
     const characterLock = Boolean(rawPayload.characterLock) || mode === "CHARACTER_REFERENCE";
+
+    const hasMotionOrCinemaDirectives = Boolean(
+      subjectMotion || environmentalMotion || cameraMovement || cinemaMode || negativePrompt
+    );
+    const baseEffectivePrompt = enhancedPrompt || originalPrompt;
+    const effectivePrompt = hasMotionOrCinemaDirectives
+      ? buildCinematicPromptInstructions({
+          basePrompt: baseEffectivePrompt,
+          subjectMotion,
+          environmentalMotion,
+          cameraMovement,
+          cinemaMode,
+          cameraProfileId,
+          lensMm: lensMm || "",
+          lensProfileId,
+          apertureLook,
+          focusBehavior,
+          framingComposition,
+          negativePrompt,
+        })
+      : baseEffectivePrompt;
 
     return {
       userId: userId || "",
       mode,
-      model: LUFASH_MODEL_ID,
-      modelDisplayName: LUFASH_MODEL_NAME,
+      model: spec.id,
+      provider: spec.provider,
+      modelDisplayName: spec.id === LUFASH_MODEL_ID ? LUFASH_MODEL_NAME : spec.displayName,
       originalPrompt,
       enhancedPrompt,
-      effectivePrompt: enhancedPrompt || originalPrompt,
+      negativePrompt,
+      effectivePrompt,
       durationSeconds,
       aspectRatio,
-      resolution,
+      resolution: normalizedResolution,
+      generateAudio,
       firstFrame: firstFrameRef,
       lastFrame: lastFrameRef,
       referenceImages,
       cinemaMode,
       lensMm,
+      lensProfileId,
+      cameraProfileId,
+      apertureLook,
+      focusBehavior,
+      framingComposition,
+      subjectMotion,
+      environmentalMotion,
+      cameraMovement,
       characterLock,
     };
   }

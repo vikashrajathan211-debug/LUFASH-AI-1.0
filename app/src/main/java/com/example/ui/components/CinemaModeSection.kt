@@ -19,6 +19,8 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -61,6 +63,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.ai.MotionAndOpticsPresets
 import com.example.data.model.CinemaCameraGear
 import com.example.data.model.CinemaGearCatalog
 import com.example.data.model.CinemaLens
@@ -83,6 +86,7 @@ import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun CinemaModeCard(
     enabled: Boolean,
@@ -94,8 +98,14 @@ fun CinemaModeCard(
     selectedLensGearId: String = CinemaGearCatalog.LENSES.first().id,
     selectedLensFocalMm: Int = CinemaGearCatalog.LENSES.first().primaryFocalMm,
     selectedCameraGearId: String = CinemaGearCatalog.CAMERAS.first().id,
+    apertureLook: String = "",
+    focusBehavior: String = "",
+    framingComposition: String = "",
     onSelectLensGear: (CinemaLensGear, Int) -> Unit = { _, _ -> },
-    onSelectCameraGear: (CinemaCameraGear) -> Unit = {}
+    onSelectCameraGear: (CinemaCameraGear) -> Unit = {},
+    onSelectApertureLook: (String) -> Unit = {},
+    onSelectFocusBehavior: (String) -> Unit = {},
+    onSelectFramingComposition: (String) -> Unit = {}
 ) {
     GlassCard(
         modifier = modifier.fillMaxWidth(),
@@ -205,6 +215,72 @@ fun CinemaModeCard(
                             }
                         }
                     }
+
+                    // 4. Aperture / DOF, Focus Behavior & Framing Look
+                    CinemaOpticsPresetGroup(
+                        title = "Aperture / Depth-of-Field Look",
+                        options = MotionAndOpticsPresets.APERTURE_LOOKS,
+                        selected = apertureLook,
+                        onSelect = { onSelectApertureLook(if (apertureLook == it) "" else it) }
+                    )
+                    CinemaOpticsPresetGroup(
+                        title = "Focus Behavior",
+                        options = MotionAndOpticsPresets.FOCUS_BEHAVIORS,
+                        selected = focusBehavior,
+                        onSelect = { onSelectFocusBehavior(if (focusBehavior == it) "" else it) }
+                    )
+                    CinemaOpticsPresetGroup(
+                        title = "Framing & Composition",
+                        options = MotionAndOpticsPresets.FRAMING_PRESETS,
+                        selected = framingComposition,
+                        onSelect = { onSelectFramingComposition(if (framingComposition == it) "" else it) }
+                    )
+
+                    Text(
+                        text = "Cinematic emulation instructions are passed to the AI video model. They do not claim physical camera hardware or invent EXIF metadata.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextMuted
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun CinemaOpticsPresetGroup(
+    title: String,
+    options: List<String>,
+    selected: String,
+    onSelect: (String) -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+            color = TextPrimary
+        )
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            options.forEach { option ->
+                val isSelected = selected == option
+                GlassChipPill(
+                    onClick = { onSelect(option) },
+                    selected = isSelected,
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Text(
+                        text = option,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                        ),
+                        color = if (isSelected) AccentViolet else TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
         }

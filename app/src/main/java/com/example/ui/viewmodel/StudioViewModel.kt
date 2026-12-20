@@ -11,14 +11,19 @@ import com.example.R
 import com.example.data.ai.EngineGenerationResult
 import com.example.data.ai.EngineInfo
 import com.example.data.ai.HybridBrainOrchestrator
-import com.example.data.ai.LufashPrivateVideoEngine
 import com.example.data.ai.PromptDirectorRepository
+import com.example.data.ai.VerifiedVideoModelSpec
 import com.example.data.ai.VideoEngineRegistry
+import com.example.data.ai.VideoModelRegistry
 import com.example.data.auth.GuestSessionManager
 import com.example.data.backend.JobQueueManager
+import com.example.data.backend.ServerConfigStore
 import com.example.data.backend.VideoGenerationApi
 import com.example.data.local.LocalRenderService
-import com.example.data.local.LufashOnDeviceVideoEngine
+import com.example.data.local.MobileDeviceCapabilityReport
+import com.example.data.local.MobileDeviceCapabilityScanner
+import com.example.data.network.ConnectivityMonitor
+import com.example.data.network.LiveConnectivityState
 import com.example.data.model.CinemaCameraGear
 import com.example.data.model.CinemaGearCatalog
 import com.example.data.model.CinemaLens
@@ -67,18 +72,24 @@ data class StudioWorkspaceState(
     val negativePrompt: String = "",
     val cameraMovement: String = "",
     val characterMovement: String = "",
+    val environmentalMotion: String = "",
     val lightingStyle: String = "",
     val durationSeconds: Int = 8,
     val aspectRatio: VideoAspectRatio = VideoAspectRatio.RATIO_16_9,
-    val resolution: VideoResolution = VideoResolution.RES_720P,
+    val resolution: VideoResolution = VideoResolution.RES_1080P,
     val quality: VideoQuality = VideoQuality.CINEMATIC,
-    val selectedEngineId: String = LufashOnDeviceVideoEngine.ENGINE_ID,
+    val selectedEngineId: String = VideoModelRegistry.DEFAULT_MODEL_ID,
+    val hasConfirmedVersion: Boolean = false,
     val availableEngines: List<EngineInfo> = emptyList(),
+    val generateAudio: Boolean = true,
     val cinemaMode: Boolean = false,
     val cinemaLens: CinemaLens = CinemaLens.MM_35,
     val selectedLensGearId: String = CinemaGearCatalog.LENSES.first().id,
     val selectedLensFocalMm: Int = CinemaGearCatalog.LENSES.first().primaryFocalMm,
     val selectedCameraGearId: String = CinemaGearCatalog.CAMERAS.first().id,
+    val apertureLook: String = "",
+    val focusBehavior: String = "",
+    val framingComposition: String = "",
     val cinemaModeAutoSuggested: Boolean = false
 ) {
     private val currentDraft: ModeDraftState
@@ -96,22 +107,31 @@ data class StudioWorkspaceState(
     val referenceImages: List<ReferenceImageItem>
         get() = currentDraft.referenceImages
 
+    val selectedModelSpec: VerifiedVideoModelSpec?
+        get() = VideoModelRegistry.findModel(selectedEngineId)
+
     val selectedEngineDisplayName: String
-        get() = availableEngines.firstOrNull { it.id == selectedEngineId }?.displayName ?: "Lufash Local Engine"
+        get() = availableEngines.firstOrNull { it.id == selectedEngineId }?.displayName
+            ?: selectedModelSpec?.displayName
+            ?: "Select Model"
 
     val isSelectedEngineOnDevice: Boolean
-        get() = availableEngines.firstOrNull { it.id == selectedEngineId }?.isOnDevice == true
+        get() = selectedEngineId == VideoModelRegistry.ENGINE_MOBILE_ID
+
+    val supportedDurations: List<Int>
+        get() = selectedModelSpec?.supportedDurations ?: listOf(5, 6, 8, 10)
+
+    val supportedAspectRatios: List<VideoAspectRatio>
+        get() = selectedModelSpec?.supportedAspectRatios ?: listOf(VideoAspectRatio.RATIO_16_9, VideoAspectRatio.RATIO_9_16)
 
     val supportedResolutions: List<VideoResolution>
-        get() = availableEngines
-            .firstOrNull { it.id == selectedEngineId }
-            ?.supportedResolutions
-            ?: listOf(VideoResolution.RES_480P, VideoResolution.RES_720P, VideoResolution.RES_1080P)
+        get() = selectedModelSpec?.supportedResolutions
+            ?: availableEngines.firstOrNull { it.id == selectedEngineId }?.supportedResolutions
+            ?: listOf(VideoResolution.RES_720P, VideoResolution.RES_1080P)
 
     val selectedEngineMaxReferenceImages: Int
-        get() = availableEngines
-            .firstOrNull { it.id == selectedEngineId }
-            ?.maxReferenceImages
+        get() = selectedModelSpec?.maxReferenceImages
+            ?: availableEngines.firstOrNull { it.id == selectedEngineId }?.maxReferenceImages
             ?: StudioViewModel.MAX_REFERENCE_IMAGES
 }
 
@@ -122,10 +142,14 @@ sealed interface GenerationUiState {
         val progress: Int,
         val statusMessage: String,
         val operationName: String = "",
+        val providerTaskId: String = "",
         val estimatedRemainingSeconds: Int? = null,
-        val stage: String = "PROCESSING",
+        val stage: String = "CONNECTING",
         val progressPercent: Int? = null,
-        val thumbnailUri: String? = null
+        val thumbnailUri: String? = null,
+        val startedAtMillis: Long = System.currentTimeMillis(),
+        val connectionWarning: String? = null,
+        val supportsCancel: Boolean = false
     ) : GenerationUiState
 
     data class Success(
@@ -173,7 +197,9 @@ class StudioViewModel(
     private val jobQueueManager: JobQueueManager = JobQueueManager(repository),
     private val guestId: String? = null,
     private val guestProjectStore: GuestProjectStore? = null,
-    private val videoApi: VideoGenerationApi = VideoGenerationApi()
+    private val videoApi: VideoGenerationApi = VideoGenerationApi(),
+    private val connectivityMonitor: ConnectivityMonitor? = null,
+    private val appContext: Context? = null
 ) : ViewModel() {
 
     val isGuest: Boolean
@@ -182,6 +208,14 @@ class StudioViewModel(
     val effectiveGuestId: String
         get() = guestId.orEmpty()
 
+    val connectivityState: StateFlow<LiveConnectivityState> = connectivityMonitor?.state
+        ?: MutableStateFlow(
+            LiveConnectivityState(
+                backendConfigured = videoApi.isBackendConfigured,
+                statusMessage = if (videoApi.isBackendConfigured) "Verifying connection..." else "VIDEO_BACKEND_URL not set"
+            )
+        ).asStateFlow()
+
     private val _workspace = MutableStateFlow(
         StudioWorkspaceState(availableEngines = engineRegistry.listEngines())
     )
@@ -189,6 +223,54 @@ class StudioViewModel(
 
     private val _generationState = MutableStateFlow<GenerationUiState>(GenerationUiState.Idle)
     val generationState: StateFlow<GenerationUiState> = _generationState.asStateFlow()
+
+    private val _mobileCapability = MutableStateFlow<MobileDeviceCapabilityReport?>(null)
+    val mobileCapability: StateFlow<MobileDeviceCapabilityReport?> = _mobileCapability.asStateFlow()
+
+    init {
+        if (appContext != null) {
+            ServerConfigStore.loadFromPrefs(appContext)
+        }
+        connectivityMonitor?.start()
+        if (appContext != null && videoApi.isBackendConfigured) {
+            attemptRecoverActiveJob(appContext)
+        }
+    }
+
+    override fun onCleared() {
+        connectivityMonitor?.stop()
+        super.onCleared()
+    }
+
+    fun refreshConnectivity() {
+        connectivityMonitor?.refreshBackendStatus()
+    }
+
+    fun refreshMobileCapability(context: Context) {
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.Default) {
+            _mobileCapability.value = MobileDeviceCapabilityScanner.scan(context.applicationContext)
+        }
+    }
+
+    fun saveServerUrl(context: Context, rawUrl: String): Result<String> {
+        val result = ServerConfigStore.saveCustomServerUrl(context, rawUrl)
+        if (result.isSuccess) {
+            _workspace.update { it.copy(availableEngines = engineRegistry.listEngines()) }
+            connectivityMonitor?.refreshBackendStatus()
+        }
+        return result
+    }
+
+    fun confirmSelectedVersion(engineId: String, report: MobileDeviceCapabilityReport?) {
+        if (report != null) {
+            _mobileCapability.value = report
+        }
+        selectEngine(engineId)
+        _workspace.update { it.copy(hasConfirmedVersion = true) }
+        if (engineId == VideoModelRegistry.ENGINE_SERVER_ID) {
+            connectivityMonitor?.refreshBackendStatus()
+        }
+    }
 
     private val _showGenerationOverlay = MutableStateFlow(false)
     val showGenerationOverlay: StateFlow<Boolean> = _showGenerationOverlay.asStateFlow()
@@ -344,22 +426,53 @@ class StudioViewModel(
         _workspace.update { it.copy(characterMovement = value.take(200)) }
     }
 
+    fun updateEnvironmentalMotion(value: String) {
+        _workspace.update { it.copy(environmentalMotion = value.take(200)) }
+    }
+
+    fun updateApertureLook(value: String) {
+        _workspace.update { it.copy(apertureLook = value.take(120)) }
+    }
+
+    fun updateFocusBehavior(value: String) {
+        _workspace.update { it.copy(focusBehavior = value.take(120)) }
+    }
+
+    fun updateFramingComposition(value: String) {
+        _workspace.update { it.copy(framingComposition = value.take(120)) }
+    }
+
+    fun toggleGenerateAudio(enabled: Boolean) {
+        _workspace.update { it.copy(generateAudio = enabled) }
+    }
+
     fun updateLightingStyle(value: String) {
         _workspace.update { it.copy(lightingStyle = value.take(120)) }
     }
 
     fun updateDuration(seconds: Int) {
-        if (seconds in listOf(5, 6, 8, 10)) {
+        val supported = _workspace.value.supportedDurations
+        if (seconds in supported) {
             _workspace.update { it.copy(durationSeconds = seconds) }
+        } else {
+            _actionMessage.value = "${_workspace.value.selectedEngineDisplayName} strictly supports ${supported.joinToString(", ") { "${it}s" }} clips."
         }
     }
 
     fun updateAspectRatio(ratio: VideoAspectRatio) {
-        _workspace.update { it.copy(aspectRatio = ratio) }
+        val supported = _workspace.value.supportedAspectRatios
+        if (ratio in supported) {
+            _workspace.update { it.copy(aspectRatio = ratio) }
+        } else {
+            _actionMessage.value = "${_workspace.value.selectedEngineDisplayName} supports ${supported.joinToString(", ") { it.label }} only."
+        }
     }
 
     fun updateResolution(resolution: VideoResolution) {
-        _workspace.update { it.copy(resolution = resolution) }
+        val supported = _workspace.value.supportedResolutions
+        if (resolution in supported) {
+            _workspace.update { it.copy(resolution = resolution) }
+        }
     }
 
     fun updateQuality(quality: VideoQuality) {
@@ -368,19 +481,38 @@ class StudioViewModel(
 
     fun selectEngine(engineId: String) {
         _workspace.update { current ->
-            val engineResolutions = current.availableEngines
-                .firstOrNull { it.id == engineId }
-                ?.supportedResolutions
-                .orEmpty()
-            val nextResolution = if (engineResolutions.isNotEmpty() && current.resolution !in engineResolutions) {
-                engineResolutions.first()
+            val spec = VideoModelRegistry.findModel(engineId)
+            val nextMode = if (spec != null && current.mode !in spec.supportedModes) {
+                spec.supportedModes.first()
+            } else {
+                current.mode
+            }
+            val nextResolution = if (spec != null && current.resolution !in spec.supportedResolutions) {
+                spec.supportedResolutions.first()
             } else {
                 current.resolution
             }
+            val nextDuration = if (spec != null && current.durationSeconds !in spec.supportedDurations) {
+                spec.defaultDuration
+            } else {
+                current.durationSeconds
+            }
+            val nextAspect = if (spec != null && current.aspectRatio !in spec.supportedAspectRatios) {
+                spec.supportedAspectRatios.first()
+            } else {
+                current.aspectRatio
+            }
             current.copy(
+                mode = nextMode,
                 selectedEngineId = engineId,
-                resolution = nextResolution
+                resolution = nextResolution,
+                durationSeconds = nextDuration,
+                aspectRatio = nextAspect,
+                generateAudio = false
             )
+        }
+        if (engineId == VideoModelRegistry.ENGINE_MOBILE_ID && appContext != null) {
+            refreshMobileCapability(appContext)
         }
     }
 
@@ -604,17 +736,49 @@ class StudioViewModel(
             return
         }
 
+        val w = _workspace.value
+        val modelSpec = w.selectedModelSpec
+        if (modelSpec != null) {
+            val specError = modelSpec.validateRequest(
+                mode = w.mode,
+                durationSeconds = w.durationSeconds,
+                aspectRatio = w.aspectRatio,
+                resolution = w.resolution,
+                referenceCount = w.referenceImages.size
+            )
+            if (specError != null) {
+                _generationState.value = GenerationUiState.Error(specError)
+                return
+            }
+        }
+
+        val isMobileEngine = w.selectedEngineId == VideoModelRegistry.ENGINE_MOBILE_ID
+        if (!isMobileEngine) {
+            val connBlocker = connectivityState.value.readinessBlockerForModel(
+                modelId = w.selectedEngineId,
+                modelDisplayName = w.selectedEngineDisplayName
+            )
+            if (connBlocker != null) {
+                _generationState.value = GenerationUiState.ConfigurationRequired(
+                    engineName = w.selectedEngineDisplayName,
+                    title = "SERVER OFFLINE",
+                    guidance = connBlocker
+                )
+                return
+            }
+        }
+
         val ownerId = currentUserId?.takeIf { it.isNotBlank() } ?: effectiveGuestId
         if (ownerId.isBlank()) {
             _generationState.value = GenerationUiState.Error("Unable to determine user or guest identity.")
             return
         }
 
-        val w = _workspace.value
-        val engine = engineRegistry.getEngine(w.selectedEngineId)
-
-        val effectiveCameraMovement = w.cameraMovement.trim().ifBlank {
-            if (w.cinemaMode) "${w.cinemaLens.label} Cinema Lens" else ""
+        val engine = engineRegistry.findEngineOrNull(w.selectedEngineId) ?: run {
+            _generationState.value = GenerationUiState.Error(
+                "Requested model \"${w.selectedEngineId}\" is unavailable. Refusing to silently substitute another model."
+            )
+            return
         }
 
         val request = VideoGenerationRequest(
@@ -623,8 +787,9 @@ class StudioViewModel(
             originalPrompt = w.prompt.trim(),
             enhancedPrompt = null,
             negativePrompt = w.negativePrompt.trim(),
-            cameraMovement = effectiveCameraMovement,
+            cameraMovement = w.cameraMovement.trim(),
             characterMovement = w.characterMovement.trim(),
+            environmentalMotion = w.environmentalMotion.trim(),
             lightingStyle = w.lightingStyle.trim(),
             durationSeconds = w.durationSeconds,
             aspectRatio = w.aspectRatio,
@@ -636,15 +801,21 @@ class StudioViewModel(
             engineId = w.selectedEngineId,
             cinemaMode = w.cinemaMode,
             lensMm = if (w.cinemaMode) w.cinemaLens.mm else null,
+            cameraProfileId = if (w.cinemaMode) w.selectedCameraGearId else null,
+            lensProfileId = if (w.cinemaMode) w.selectedLensGearId else null,
+            apertureLook = if (w.cinemaMode) w.apertureLook else "",
+            focusBehavior = if (w.cinemaMode) w.focusBehavior else "",
+            framingComposition = if (w.cinemaMode) w.framingComposition else "",
+            generateAudio = w.generateAudio && (modelSpec?.supportsNativeAudio != false),
             characterLock = w.mode == GenerationMode.CHARACTER_REFERENCE,
             ownerId = ownerId
         )
 
-        if (!engine.info.isConfigured) {
+        if (!isMobileEngine && !engine.info.isConfigured) {
             _generationState.value = GenerationUiState.ConfigurationRequired(
                 engineName = engine.info.displayName,
-                title = "Video Generation Not Yet Available",
-                guidance = "Video generation is not yet available because the ${engine.info.displayName} backend server is not connected."
+                title = "SERVER OFFLINE",
+                guidance = "Configure your self-hosted Lufash AI server URL in Settings. No fake video is generated when the server is offline."
             )
             return
         }
@@ -690,35 +861,24 @@ class StudioViewModel(
                 created
             }
 
+            val startedAtMillis = System.currentTimeMillis()
             _showGenerationOverlay.value = true
-            val isOnDeviceEngine = engine.info.isOnDevice
             _generationState.value = GenerationUiState.Generating(
                 jobId = jobId,
                 progress = 0,
-                statusMessage = if (isOnDeviceEngine) {
-                    "Initializing ${engine.info.displayName}..."
-                } else {
-                    "Connecting to ${engine.info.displayName}..."
-                },
+                statusMessage = "Connecting to ${engine.info.displayName}...",
                 estimatedRemainingSeconds = null,
-                stage = if (isOnDeviceEngine) "CHECKING_RESOURCES" else "PROCESSING",
+                stage = "CONNECTING",
                 progressPercent = null,
-                thumbnailUri = previewThumbUri
+                thumbnailUri = previewThumbUri,
+                startedAtMillis = startedAtMillis,
+                supportsCancel = engine.info.supportsCancel
             )
-            if (isOnDeviceEngine) {
-                LocalRenderService.start(
-                    context = context.applicationContext,
-                    jobId = jobId,
-                    title = derivedTitle,
-                    stage = "Checking resources",
-                    progressPercent = null
-                )
-            }
             RenderNotificationHelper.notifyRenderProgress(
                 context = context.applicationContext,
                 jobId = jobId,
                 title = derivedTitle,
-                stageLabel = "Processing",
+                stageLabel = "Connecting",
                 progressPercent = null
             )
 
@@ -738,6 +898,15 @@ class StudioViewModel(
                     if (current != null) {
                         _generationState.value = current.copy(operationName = opName)
                     }
+                    persistActiveBackendJob(
+                        context = context.applicationContext,
+                        backendJobId = opName,
+                        localJobId = jobId,
+                        title = derivedTitle,
+                        engineName = engine.info.displayName,
+                        startedAtMillis = startedAtMillis,
+                        requestedDurationSeconds = request.durationSeconds
+                    )
                     syncJobRecord(
                         localStore = guestProjectStore,
                         ownerId = ownerId,
@@ -747,6 +916,20 @@ class StudioViewModel(
                         progress = 0,
                         operationName = opName
                     )
+                },
+                onProviderTaskStarted = { providerTaskId ->
+                    val current = _generationState.value as? GenerationUiState.Generating
+                    if (current != null) {
+                        _generationState.value = current.copy(providerTaskId = providerTaskId)
+                    }
+                },
+                onConnectionChanged = { connected, warning ->
+                    val current = _generationState.value as? GenerationUiState.Generating
+                    if (current != null) {
+                        _generationState.value = current.copy(
+                            connectionWarning = if (connected) null else warning
+                        )
+                    }
                 },
                 onEstimatedSecondsChanged = { etaSec ->
                     val current = _generationState.value as? GenerationUiState.Generating
@@ -770,35 +953,17 @@ class StudioViewModel(
                     }
                     val stageLabel = formatStageLabel(stageName)
                     val activeNotifyId = current?.operationName?.ifBlank { jobId } ?: jobId
-                    if (stageName in setOf(
-                            "CHECKING_RESOURCES",
-                            "LOADING_FRAMES",
-                            "PROCESSING",
-                            "RENDERING",
-                            "ENCODING_MP4",
-                            "FINALIZING"
-                        )
-                    ) {
-                        if (isOnDeviceEngine) {
-                            LocalRenderService.update(
-                                context = context.applicationContext,
-                                jobId = activeNotifyId,
-                                title = derivedTitle,
-                                stage = stageLabel,
-                                progressPercent = validPct
-                            )
-                        }
-                        RenderNotificationHelper.notifyRenderProgress(
-                            context = context.applicationContext,
-                            jobId = activeNotifyId,
-                            title = derivedTitle,
-                            stageLabel = stageLabel,
-                            progressPercent = validPct
-                        )
-                    }
+                    RenderNotificationHelper.notifyRenderProgress(
+                        context = context.applicationContext,
+                        jobId = activeNotifyId,
+                        title = derivedTitle,
+                        stageLabel = stageLabel,
+                        progressPercent = validPct
+                    )
                 }
             )
 
+            clearPersistedActiveBackendJob(context.applicationContext)
             handleGenerationResult(
                 context = context.applicationContext,
                 result = result,
@@ -1021,6 +1186,7 @@ class StudioViewModel(
                 } else {
                     result.localVideoFile.name
                 }
+                val quality = result.mediaQualityReport
                 val creation = VideoCreation(
                     id = if (isGuest) "gcr_${notifyId.take(20)}" else "",
                     userId = ownerId,
@@ -1037,7 +1203,17 @@ class StudioViewModel(
                     localFileName = storedLocalName,
                     thumbnailUrl = request?.firstFrameUri.orEmpty(),
                     cameraMovement = request?.cameraMovement.orEmpty(),
-                    lightingStyle = request?.lightingStyle.orEmpty()
+                    lightingStyle = request?.lightingStyle.orEmpty(),
+                    providerTaskId = result.providerTaskId,
+                    verifiedDurationSeconds = quality?.actualDurationSeconds,
+                    verifiedDurationMatches = quality?.durationMatches,
+                    verifiedWidth = quality?.width,
+                    verifiedHeight = quality?.height,
+                    verifiedFps = quality?.fps,
+                    verifiedHasAudio = quality?.hasAudio,
+                    temporalMotionScore = quality?.temporalMotionScore,
+                    likelyStaticOrZoomOnly = quality?.likelyStaticOrZoomOnly,
+                    qualityWarnings = quality?.warnings.orEmpty()
                 )
                 val savedCreation = if (isGuest) {
                     guestProjectStore?.saveCreation(creation) ?: creation
@@ -1165,12 +1341,132 @@ class StudioViewModel(
         _showGenerationOverlay.value = false
         _generationState.value = GenerationUiState.Idle
         if (context != null) {
+            clearPersistedActiveBackendJob(context.applicationContext)
             LocalRenderService.stop(context)
             if (current != null) {
-                RenderNotificationHelper.cancelProgressNotification(
-                    context,
-                    current.operationName.ifBlank { current.jobId }
-                )
+                val notifyId = current.operationName.ifBlank { current.jobId }
+                RenderNotificationHelper.cancelProgressNotification(context, notifyId)
+                if (current.operationName.isNotBlank() && videoApi.isBackendConfigured) {
+                    val baseUrl = videoApi.backendBaseUrl
+                    val opId = current.operationName
+                    viewModelScope.launch {
+                        runCatching {
+                            val token = resolveAuthBearerToken(context.applicationContext, baseUrl)
+                            videoApi.cancelJob(baseUrl, token, opId)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun persistActiveBackendJob(
+        context: Context,
+        backendJobId: String,
+        localJobId: String,
+        title: String,
+        engineName: String,
+        startedAtMillis: Long,
+        requestedDurationSeconds: Int
+    ) {
+        context.getSharedPreferences(PREFS_RECOVERY, Context.MODE_PRIVATE).edit()
+            .putString(KEY_BACKEND_JOB_ID, backendJobId)
+            .putString(KEY_LOCAL_JOB_ID, localJobId)
+            .putString(KEY_JOB_TITLE, title)
+            .putString(KEY_ENGINE_NAME, engineName)
+            .putLong(KEY_STARTED_AT, startedAtMillis)
+            .putInt(KEY_REQ_DURATION, requestedDurationSeconds)
+            .apply()
+    }
+
+    private fun clearPersistedActiveBackendJob(context: Context) {
+        context.getSharedPreferences(PREFS_RECOVERY, Context.MODE_PRIVATE).edit().clear().apply()
+    }
+
+    private fun attemptRecoverActiveJob(context: Context) {
+        val prefs = context.getSharedPreferences(PREFS_RECOVERY, Context.MODE_PRIVATE)
+        val backendJobId = prefs.getString(KEY_BACKEND_JOB_ID, null)?.takeIf { it.isNotBlank() } ?: return
+        val localJobId = prefs.getString(KEY_LOCAL_JOB_ID, backendJobId).orEmpty()
+        val title = prefs.getString(KEY_JOB_TITLE, "Recovered Video").orEmpty()
+        val engineName = prefs.getString(KEY_ENGINE_NAME, "Cloud Video").orEmpty()
+        val startedAt = prefs.getLong(KEY_STARTED_AT, System.currentTimeMillis())
+        val baseUrl = videoApi.backendBaseUrl
+        val ownerId = currentUserId?.takeIf { it.isNotBlank() } ?: effectiveGuestId
+
+        activeGenerationJob?.cancel()
+        activeGenerationJob = viewModelScope.launch {
+            _generationState.value = GenerationUiState.Generating(
+                jobId = localJobId,
+                progress = 0,
+                statusMessage = "Resuming active job $backendJobId...",
+                operationName = backendJobId,
+                stage = "PROCESSING",
+                progressPercent = null,
+                startedAtMillis = startedAt
+            )
+            try {
+                val idToken = resolveAuthBearerToken(context.applicationContext, baseUrl)
+                for (attempt in 1..60) {
+                    currentCoroutineContext().ensureActive()
+                    val snapshot = videoApi.getJobStatus(baseUrl, idToken, backendJobId)
+                    val cur = _generationState.value as? GenerationUiState.Generating
+                    if (cur != null) {
+                        _generationState.value = cur.copy(
+                            stage = snapshot.stage ?: snapshot.status.name,
+                            progressPercent = snapshot.progressPercent,
+                            estimatedRemainingSeconds = snapshot.estimatedRemainingSeconds,
+                            providerTaskId = snapshot.providerTaskId,
+                            statusMessage = "$engineName: ${snapshot.status.displayLabel}"
+                        )
+                    }
+                    if (snapshot.status == JobStatus.FAILED || snapshot.status == JobStatus.CANCELLED) {
+                        clearPersistedActiveBackendJob(context.applicationContext)
+                        _generationState.value = GenerationUiState.Error(
+                            message = snapshot.errorMessage ?: "Recovered job ended: ${snapshot.status.displayLabel}",
+                            jobId = localJobId,
+                            operationName = backendJobId
+                        )
+                        return@launch
+                    }
+                    if (snapshot.status == JobStatus.COMPLETED && !snapshot.videoPath.isNullOrBlank()) {
+                        val file = videoApi.downloadCompletedVideo(context.applicationContext, baseUrl, idToken, snapshot.videoPath)
+                        clearPersistedActiveBackendJob(context.applicationContext)
+                        handleGenerationResult(
+                            context = context.applicationContext,
+                            result = EngineGenerationResult.Success(
+                                localVideoFile = file,
+                                remoteVideoUrl = "$baseUrl${snapshot.videoPath}",
+                                operationName = backendJobId,
+                                providerTaskId = snapshot.providerTaskId,
+                                mediaQualityReport = snapshot.mediaVerification
+                            ),
+                            ownerId = ownerId,
+                            jobId = localJobId,
+                            jobRecord = VideoGenerationJob(
+                                id = localJobId,
+                                userId = ownerId,
+                                prompt = title,
+                                engineName = engineName,
+                                operationName = backendJobId
+                            ),
+                            request = null,
+                            engineDisplayName = engineName,
+                            derivedTitle = title,
+                            onNavigateToPreview = {}
+                        )
+                        return@launch
+                    }
+                    delay(5_000L)
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Exception) {
+                val cur = _generationState.value as? GenerationUiState.Generating
+                if (cur != null) {
+                    _generationState.value = cur.copy(
+                        connectionWarning = "Cannot reach backend to check job $backendJobId. It remains saved for recovery."
+                    )
+                }
             }
         }
     }
@@ -1243,18 +1539,41 @@ class StudioViewModel(
     }
 
     private fun formatStageLabel(stage: String): String = when (stage.uppercase()) {
-        "CHECKING_RESOURCES" -> "Checking Resources"
-        "LOADING_FRAMES" -> "Loading Frames"
-        "RENDERING", "ENCODING_MP4" -> "Rendering"
+        "ANALYZING_PROMPT" -> "Analyzing Prompt"
+        "SCANNING_CHARACTER" -> "Scanning Reference Character"
+        "BUILDING_MOTION_PLAN" -> "Building Motion Plan"
+        "PREPARING_TIMELINE" -> "Preparing Timeline"
+        "SCANNING_DEVICE" -> "Scanning Device"
+        "CHECKING_COMPATIBILITY" -> "Checking Model Compatibility"
+        "LOADING_MODEL" -> "Loading Model"
+        "PREPARING_MEMORY" -> "Preparing Memory"
+        "CONNECTING" -> "Connecting"
+        "UPLOADING_REFERENCES" -> "Uploading References"
+        "QUEUED" -> "Queued"
+        "ACCEPTED" -> "Accepted"
+        "PROCESSING" -> "Processing"
+        "GENERATING_FRAMES" -> "Generating Video"
+        "RENDERING", "ENCODING_MP4" -> "Generating Video"
+        "INSPECTING_VIDEO", "VERIFYING_MP4" -> "Inspecting Video"
+        "EXPORTING_MP4" -> "Exporting MP4"
         "FINALIZING" -> "Finalizing"
+        "DOWNLOADING" -> "Downloading"
         "COMPLETED" -> "Completed"
         "FAILED" -> "Failed"
+        "CANCELLED" -> "Cancelled"
         else -> "Processing"
     }
 
     companion object {
         private const val TAG = "StudioViewModel"
         const val MAX_REFERENCE_IMAGES = 5
+        private const val PREFS_RECOVERY = "active_generation_job_v2"
+        private const val KEY_BACKEND_JOB_ID = "backend_job_id"
+        private const val KEY_LOCAL_JOB_ID = "local_job_id"
+        private const val KEY_JOB_TITLE = "job_title"
+        private const val KEY_ENGINE_NAME = "engine_name"
+        private const val KEY_STARTED_AT = "started_at"
+        private const val KEY_REQ_DURATION = "requested_duration"
 
         fun provideFactory(
             currentUserId: String?,
@@ -1271,11 +1590,15 @@ class StudioViewModel(
                 } else {
                     null
                 }
+                val api = VideoGenerationApi()
                 StudioViewModel(
                     currentUserId = currentUserId,
                     repository = CreationsRepository(db),
                     guestId = guestId,
-                    guestProjectStore = resolvedGuestStore
+                    guestProjectStore = resolvedGuestStore,
+                    videoApi = api,
+                    connectivityMonitor = ConnectivityMonitor(app.applicationContext, api),
+                    appContext = app.applicationContext
                 )
             }
         }
