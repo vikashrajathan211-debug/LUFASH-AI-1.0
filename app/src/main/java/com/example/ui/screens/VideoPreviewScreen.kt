@@ -57,9 +57,11 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
+import com.example.data.device.DeviceCompatibilityScanner
 import com.example.data.model.VideoAspectRatio
 import com.example.data.model.VideoCreation
 import com.example.ui.components.GlassBrushes
@@ -120,6 +122,7 @@ fun VideoPreviewScreen(
     val mediaUriString = remember(creation) { viewModel.resolveVideoUri(context, creation) }
     var isPlaying by remember { mutableStateOf(false) }
     var isFullscreen by remember { mutableStateOf(false) }
+    var playbackError by remember(mediaUriString) { mutableStateOf<String?>(null) }
     val triggerProtectedDownload = rememberProtectedVideoDownload { item ->
         viewModel.downloadCreation(context, item)
     }
@@ -138,6 +141,28 @@ fun VideoPreviewScreen(
         val listener = object : Player.Listener {
             override fun onIsPlayingChanged(playing: Boolean) {
                 isPlaying = playing
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                val codecHint = DeviceCompatibilityScanner.checkResolutionPlaybackSupport(creation.resolution)
+                playbackError = buildString {
+                    append(
+                        when (error.errorCode) {
+                            PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
+                            PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED,
+                            PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES ->
+                                "This device could not decode the ${creation.resolution} video format."
+                            PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+                            PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ->
+                                "Network interrupted while loading the video."
+                            else -> "Video playback encountered an error (${error.errorCodeName})."
+                        }
+                    )
+                    if (!codecHint.isNullOrBlank()) {
+                        append(" ")
+                        append(codecHint)
+                    }
+                }
             }
         }
         exoPlayer.addListener(listener)
@@ -261,6 +286,40 @@ fun VideoPreviewScreen(
                             update = { it.player = exoPlayer },
                             modifier = Modifier.fillMaxSize()
                         )
+                        if (playbackError != null) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(VideoStageBlack.copy(alpha = 0.88f))
+                                    .padding(18.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Text(
+                                        text = playbackError.orEmpty(),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = TextOnGradient
+                                    )
+                                    OutlinedButton(
+                                        onClick = {
+                                            playbackError = null
+                                            exoPlayer.prepare()
+                                            exoPlayer.play()
+                                        },
+                                        shape = RoundedCornerShape(12.dp),
+                                        border = BorderStroke(1.dp, GlassPureWhite.copy(alpha = 0.6f)),
+                                        modifier = Modifier
+                                            .height(48.dp)
+                                            .testTag("preview_retry_playback_button")
+                                    ) {
+                                        Text("Retry Playback", color = TextOnGradient)
+                                    }
+                                }
+                            }
+                        }
                     } else {
                         Text(
                             text = "Video URI unavailable",

@@ -62,6 +62,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import coil.compose.AsyncImage
 import com.example.data.ai.EngineInfo
+import com.example.data.device.CompatibilityStatus
+import com.example.data.device.DeviceCompatibilityScanner
 import com.example.data.model.JobStatus
 import com.example.data.model.SessionMode
 import com.example.data.model.VideoGenerationJob
@@ -102,6 +104,7 @@ fun ProfileSettingsScreen(
     onBack: () -> Unit,
     onSelectEngine: (String) -> Unit,
     onLinkPhoneClick: () -> Unit,
+    onOpenDeviceCompatibility: () -> Unit = {},
     onSignInClick: () -> Unit,
     onSignOutClick: () -> Unit
 ) {
@@ -561,6 +564,104 @@ fun ProfileSettingsScreen(
                                     color = TextSecondary
                                 )
                             }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Smart Device Compatibility Scanner Entry Card
+        item {
+            val quickReport = remember(context) {
+                DeviceCompatibilityScanner.scanDevice(context)
+            }
+            val (badgeBg, badgeFg) = when (quickReport.overallCompatibility.status) {
+                CompatibilityStatus.COMPATIBLE -> StatusSuccessContainer to StatusSuccess
+                CompatibilityStatus.LIMITED -> StatusWarningContainer to StatusWarning
+                CompatibilityStatus.UNSUPPORTED -> StatusErrorContainer to StatusError
+            }
+            GlassEntrance(delayMillis = 60) {
+                GlassCard(
+                    shape = RoundedCornerShape(22.dp),
+                    contentPadding = PaddingValues(18.dp)
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                GlassIconBadge(
+                                    icon = Icons.Filled.PhoneAndroid,
+                                    contentDescription = null,
+                                    containerSize = 36.dp,
+                                    iconSize = 18.dp,
+                                    tint = AccentBlue,
+                                    gradient = GlassBrushes.iconSoftCyanBlue
+                                )
+                                Column {
+                                    Text(
+                                        text = "Device Compatibility",
+                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                        color = TextPrimary
+                                    )
+                                    Text(
+                                        text = "${quickReport.deviceDetected.summary} · ${quickReport.screenSizeClass.label}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = TextSecondary
+                                    )
+                                }
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = badgeBg,
+                                border = BorderStroke(1.dp, badgeFg.copy(alpha = 0.25f))
+                            ) {
+                                Text(
+                                    text = quickReport.overallCompatibility.status.label,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = badgeFg,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+
+                        Text(
+                            text = "Local-only check for Android version, screen, RAM, graphics, storage, codecs, and playback smoothness.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary
+                        )
+
+                        OutlinedButton(
+                            onClick = onOpenDeviceCompatibility,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, AccentViolet.copy(alpha = 0.45f)),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                containerColor = GlassPureWhite.copy(alpha = 0.88f),
+                                contentColor = AccentViolet
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("profile_open_device_scanner_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.PhoneAndroid,
+                                contentDescription = null,
+                                tint = AccentViolet,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Scan Device",
+                                color = AccentViolet,
+                                fontWeight = FontWeight.SemiBold
+                            )
                         }
                     }
                 }

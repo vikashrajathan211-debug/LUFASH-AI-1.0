@@ -181,8 +181,7 @@ object GlassBrushes {
 }
 
 fun isLowPerformanceOrReducedMotion(context: Context): Boolean {
-    val lowRam = (context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager)
-        ?.isLowRamDevice == true
+    val lowMemory = com.example.data.device.DeviceCompatibilityScanner.isLowMemoryCondition(context)
     val animatorScale = try {
         Settings.Global.getFloat(
             context.contentResolver,
@@ -192,7 +191,7 @@ fun isLowPerformanceOrReducedMotion(context: Context): Boolean {
     } catch (_: Exception) {
         1f
     }
-    return lowRam || animatorScale == 0f
+    return lowMemory || animatorScale == 0f
 }
 
 /**

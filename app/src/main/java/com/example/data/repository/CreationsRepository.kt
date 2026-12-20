@@ -7,6 +7,7 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import com.example.R
+import com.example.data.device.DeviceCompatibilityScanner
 import com.example.data.firebase.OperationType
 import com.example.data.firebase.handleFirestoreError
 import com.example.data.model.JobStatus
@@ -221,6 +222,11 @@ class CreationsRepository(
         try {
             if (!localFile.exists()) {
                 return@withContext Result.failure(IllegalStateException("Video file not found on device."))
+            }
+            if (!DeviceCompatibilityScanner.hasSufficientStorageForExport(context, localFile.length())) {
+                return@withContext Result.failure(
+                    IllegalStateException("Not enough free storage to export this video safely. Free up space and try again.")
+                )
             }
             val safeName = displayTitle
                 .replace(Regex("[^a-zA-Z0-9_\\- ]"), "")

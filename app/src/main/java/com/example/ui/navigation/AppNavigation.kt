@@ -69,6 +69,7 @@ import com.example.ui.components.GlassGradientButton
 import com.example.ui.components.GlassIconBadge
 import com.example.ui.components.isLowPerformanceOrReducedMotion
 import com.example.ui.screens.CreationsScreen
+import com.example.ui.screens.DeviceCompatibilityScreen
 import com.example.ui.screens.EmailOtpLoginScreen
 import com.example.ui.screens.LoginScreen
 import com.example.ui.screens.PhoneOtpLoginScreen
@@ -96,6 +97,7 @@ import kotlinx.serialization.Serializable
 @Serializable data object ProfileRoute
 @Serializable data object PlayerRoute
 @Serializable data object LinkPhoneRoute
+@Serializable data object DeviceCompatibilityRoute
 
 @Composable
 fun AppNavigation() {
@@ -507,6 +509,7 @@ private fun MainStudioScaffold(
                         onBack = { navController.popBackStack() },
                         onSelectEngine = viewModel::selectEngine,
                         onLinkPhoneClick = { navController.navigate(LinkPhoneRoute) },
+                        onOpenDeviceCompatibility = { navController.navigate(DeviceCompatibilityRoute) },
                         onSignInClick = {
                             onSignInFromGuest({}, { msg ->
                                 if (msg.isNotBlank()) {
@@ -515,6 +518,12 @@ private fun MainStudioScaffold(
                             })
                         },
                         onSignOutClick = onSignOut
+                    )
+                }
+
+                composable<DeviceCompatibilityRoute> {
+                    DeviceCompatibilityScreen(
+                        onBack = { navController.popBackStack() }
                     )
                 }
 
