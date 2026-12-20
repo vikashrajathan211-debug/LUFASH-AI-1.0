@@ -146,7 +146,11 @@ class LufashAiDirectorTest {
         )
         val mobilePlan = LufashAiDirector.runFullPipeline(context = null, request = mobileReq)
         assertFalse(mobilePlan.capabilityCheck.isCompatible)
-        assertTrue(mobilePlan.capabilityCheck.unsupportedReasons.any { it.contains("does not currently support") })
+        assertTrue(
+            mobilePlan.capabilityCheck.unsupportedReasons.contains(
+                com.example.data.local.MobileDeviceCapabilityScanner.UNSUPPORTED_MESSAGE
+            )
+        )
 
         val unknownReq = mobileReq.copy(engineId = "veo_3_1")
         val unknownPlan = LufashAiDirector.runFullPipeline(context = null, request = unknownReq)
@@ -159,7 +163,11 @@ class LufashAiDirectorTest {
         assertEquals("FULLY COMPATIBLE", com.example.data.local.CompatibilityVerdict.COMPATIBLE.label)
         assertEquals("LIMITED COMPATIBILITY", com.example.data.local.CompatibilityVerdict.PARTIALLY_COMPATIBLE.label)
         assertEquals(
-            "EXPERIMENTAL — NOT OFFICIALLY COMPATIBLE",
+            "EXPERIMENTAL MODE",
+            com.example.data.local.CompatibilityVerdict.EXPERIMENTAL_MODE.label
+        )
+        assertEquals(
+            "VIDEO MODEL NOT AVAILABLE",
             com.example.data.local.CompatibilityVerdict.NOT_COMPATIBLE.label
         )
 
@@ -186,5 +194,202 @@ class LufashAiDirectorTest {
         )
         assertFalse(criticalThermal.thermalSafe)
         assertNotNull(criticalThermal.thermalWarning)
+    }
+
+    @Test
+    fun `universal runtime selection, adaptive profiles, and failure recovery classify honestly`() {
+        // Priority order: WebGPU -> WebGL -> WASM CPU -> Native Android Acceleration
+        val webGpuChosen = com.example.data.local.SmartRuntimeSelector.selectBestRuntime(
+            vulkanSupported = true,
+            nnapiAvailable = true,
+            neuralRuntimeBundled = true,
+            isBrowserEnvironment = true,
+            webGpuAvailable = true,
+            webGlAvailable = true,
+            wasmAvailable = true,
+            modelSupportsWebGpu = true,
+            modelSupportsWebGl = true,
+            modelSupportsWasm = true
+        )
+        assertEquals(com.example.data.local.RuntimeCandidateKind.WEBGPU, webGpuChosen.selectedKind)
+
+        // Respects model-specific compatibility: skips WebGPU if model doesn't support it
+        val webGlChosen = com.example.data.local.SmartRuntimeSelector.selectBestRuntime(
+            vulkanSupported = false,
+            nnapiAvailable = false,
+            neuralRuntimeBundled = false,
+            isBrowserEnvironment = true,
+            webGpuAvailable = true,
+            webGlAvailable = true,
+            wasmAvailable = true,
+            modelSupportsWebGpu = false,
+            modelSupportsWebGl = true,
+            modelSupportsWasm = true
+        )
+        assertEquals(com.example.data.local.RuntimeCandidateKind.WEBGL, webGlChosen.selectedKind)
+
+        // Native Android APK with no bundled neural runtime reports null truthfully
+        val noNativeRuntime = com.example.data.local.SmartRuntimeSelector.selectBestRuntime(
+            vulkanSupported = true,
+            nnapiAvailable = true,
+            neuralRuntimeBundled = false
+        )
+        assertEquals(null, noNativeRuntime.selectedKind)
+
+        // Adaptive profile strictly based on hardware metrics (no manufacturer/model names)
+        val gb = 1024L * 1024L * 1024L
+        assertEquals(
+            com.example.data.local.AdaptiveModelProfile.LOW_RESOURCE,
+            com.example.data.local.SmartRuntimeSelector.selectAdaptiveProfile(
+                is64Bit = true, totalRamBytes = 4L * gb, availableRamBytes = 2L * gb,
+                vulkanSupported = false, lowRamDevice = false, availableStorageBytes = 5L * gb, thermalSafe = true
+            )
+        )
+        assertEquals(
+            com.example.data.local.AdaptiveModelProfile.MEDIUM_RESOURCE,
+            com.example.data.local.SmartRuntimeSelector.selectAdaptiveProfile(
+                is64Bit = true, totalRamBytes = 8L * gb, availableRamBytes = 3L * gb,
+                vulkanSupported = true, lowRamDevice = false, availableStorageBytes = 6L * gb, thermalSafe = true
+            )
+        )
+        assertEquals(
+            com.example.data.local.AdaptiveModelProfile.HIGH_PERFORMANCE,
+            com.example.data.local.SmartRuntimeSelector.selectAdaptiveProfile(
+                is64Bit = true, totalRamBytes = 12L * gb, availableRamBytes = 6L * gb,
+                vulkanSupported = true, lowRamDevice = false, availableStorageBytes = 10L * gb, thermalSafe = true
+            )
+        )
+
+        // Failure recovery classification
+        val modelMissing = com.example.data.local.LocalFailureRecovery.classify(
+            errorMessage = "No native neural video runtime is bundled in this APK.",
+            currentProfile = com.example.data.local.AdaptiveModelProfile.HIGH_PERFORMANCE,
+            runtimeBundled = false,
+            modelInstalled = false
+        )
+        assertEquals(com.example.data.local.FailureCategory.MODEL_COMPATIBILITY, modelMissing.category)
+        assertFalse(modelMissing.canRetryLowerResource)
+
+        val memRetry = com.example.data.local.LocalFailureRecovery.classify(
+            errorMessage = "Out of memory during allocation.",
+            currentProfile = com.example.data.local.AdaptiveModelProfile.MEDIUM_RESOURCE,
+            runtimeBundled = true,
+            modelInstalled = true
+        )
+        assertEquals(com.example.data.local.FailureCategory.MEMORY, memRetry.category)
+        assertTrue(memRetry.canRetryLowerResource)
+        assertEquals(com.example.data.local.AdaptiveModelProfile.LOW_RESOURCE, memRetry.nextProfile)
+
+        val thermalNoRetry = com.example.data.local.LocalFailureRecovery.classify(
+            errorMessage = "Critical thermal limit reached.",
+            currentProfile = com.example.data.local.AdaptiveModelProfile.LOW_RESOURCE,
+            runtimeBundled = true,
+            modelInstalled = true
+        )
+        assertEquals(com.example.data.local.FailureCategory.THERMAL, thermalNoRetry.category)
+        assertFalse(thermalNoRetry.canRetryLowerResource)
+
+        val storageErr = com.example.data.local.LocalFailureRecovery.classify(
+            errorMessage = "Not enough storage space for MP4 output.",
+            currentProfile = com.example.data.local.AdaptiveModelProfile.HIGH_PERFORMANCE,
+            runtimeBundled = true,
+            modelInstalled = true
+        )
+        assertEquals(com.example.data.local.FailureCategory.STORAGE, storageErr.category)
+        assertFalse(storageErr.canRetryLowerResource)
+    }
+
+    @Test
+    fun `ram profiles, enhanced mode hardware gate, dynamic quality, and smart memory manager work safely`() {
+        val gb = 1024L * 1024L * 1024L
+        val mb = 1024L * 1024L
+
+        // All 5 RAM-based optimization profiles
+        assertEquals(
+            com.example.data.local.RamPerformanceProfile.MINIMUM_RESOURCE,
+            com.example.data.local.RamProfileSelector.selectProfile(3L * gb)
+        )
+        assertEquals(
+            com.example.data.local.RamPerformanceProfile.BASIC_VIDEO,
+            com.example.data.local.RamProfileSelector.selectProfile(5L * gb)
+        )
+        assertEquals(
+            com.example.data.local.RamPerformanceProfile.ENHANCED_VIDEO,
+            com.example.data.local.RamProfileSelector.selectProfile(7L * gb)
+        )
+        assertEquals(
+            com.example.data.local.RamPerformanceProfile.HIGH_PERFORMANCE,
+            com.example.data.local.RamProfileSelector.selectProfile(8L * gb)
+        )
+        assertEquals(
+            com.example.data.local.RamPerformanceProfile.ADVANCED_PERFORMANCE,
+            com.example.data.local.RamProfileSelector.selectProfile(16L * gb)
+        )
+
+        // 8GB RAM device whose GPU/runtime/model tests failed must NOT enable Enhanced Mode
+        val gated8Gb = com.example.data.local.DynamicQualitySelector.buildPlan(
+            totalRamBytes = 8L * gb,
+            availableRamBytes = 5L * gb,
+            lowRamDevice = false,
+            thermalSafe = true,
+            vulkanSupported = false,
+            runtimeBundled = false,
+            modelInstalled = false,
+            installedModelName = null,
+            hardwareTestsPassed = false
+        )
+        assertEquals(com.example.data.local.RamPerformanceProfile.HIGH_PERFORMANCE, gated8Gb.ramProfile)
+        assertFalse(gated8Gb.enhancedModeEnabled)
+        assertEquals(1, gated8Gb.safeBatchSize)
+        assertTrue(gated8Gb.safeAiBudgetBytes < 5L * gb) // Never allocates all available RAM
+        assertTrue(gated8Gb.statusNote.contains("RAM alone does not guarantee"))
+
+        // 12GB RAM device passing all real hardware checks gets best supported quality & safe budget
+        val full12Gb = com.example.data.local.DynamicQualitySelector.buildPlan(
+            totalRamBytes = 12L * gb,
+            availableRamBytes = 8L * gb,
+            lowRamDevice = false,
+            thermalSafe = true,
+            vulkanSupported = true,
+            runtimeBundled = true,
+            modelInstalled = true,
+            installedModelName = "test_model_q4.bin",
+            hardwareTestsPassed = true,
+            modelSupportedResolutions = listOf(VideoResolution.RES_480P, VideoResolution.RES_720P, VideoResolution.RES_1080P),
+            modelSupportsImageToVideo = true,
+            modelSupportsCharacterConsistency = true
+        )
+        assertTrue(full12Gb.enhancedModeEnabled)
+        assertEquals(VideoResolution.RES_1080P, full12Gb.targetResolution)
+        assertEquals(24, full12Gb.targetFps)
+        assertTrue(full12Gb.enableImageToVideo)
+        assertTrue(full12Gb.enableReferenceCharacterConsistency)
+        assertTrue(full12Gb.safeAiBudgetBytes < 8L * gb)
+        assertEquals(
+            com.example.data.local.QualityPriority.GENUINE_VIDEO_GENERATION,
+            full12Gb.priorities.first()
+        )
+        assertEquals(
+            com.example.data.local.QualityPriority.PROCESSING_SPEED,
+            full12Gb.priorities.last()
+        )
+
+        // SmartMemoryManager pressure handling and preserved results
+        val mm = com.example.data.local.SmartMemoryManager(initialBatchSize = 4)
+        mm.recordPartialResult("clip_partial_01.mp4")
+        mm.registerTempBuffer(java.nio.ByteBuffer.allocateDirect(1024))
+
+        val healthy = mm.evaluate(availableRamBytes = 3L * gb, lowMemoryFlag = false)
+        assertEquals(com.example.data.local.SmartMemoryAction.CONTINUE, healthy.action)
+        assertEquals(4, healthy.recommendedBatchSize)
+
+        val reduced = mm.evaluate(availableRamBytes = 1000L * mb, lowMemoryFlag = false)
+        assertEquals(com.example.data.local.SmartMemoryAction.REDUCE_BATCH, reduced.action)
+        assertEquals(2, reduced.recommendedBatchSize)
+
+        val stopped = mm.evaluate(availableRamBytes = 400L * mb, lowMemoryFlag = true)
+        assertEquals(com.example.data.local.SmartMemoryAction.SAFE_STOP, stopped.action)
+        assertEquals(1, stopped.recommendedBatchSize)
+        assertTrue(stopped.preservedResults.contains("clip_partial_01.mp4"))
     }
 }

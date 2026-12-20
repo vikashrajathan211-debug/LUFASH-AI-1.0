@@ -234,6 +234,7 @@ fun EngineDropdownSelector(
         isServer -> StatusError
         mobileCapability?.verdict == CompatibilityVerdict.COMPATIBLE -> StatusSuccess
         mobileCapability?.verdict == CompatibilityVerdict.PARTIALLY_COMPATIBLE -> StatusWarning
+        mobileCapability?.verdict == CompatibilityVerdict.EXPERIMENTAL_MODE -> StatusWarning
         else -> StatusError
     }
 
@@ -351,7 +352,8 @@ fun EngineDropdownSelector(
                                 style = MaterialTheme.typography.labelSmall,
                                 color = when (mobileCapability?.verdict) {
                                     CompatibilityVerdict.COMPATIBLE -> StatusSuccess
-                                    CompatibilityVerdict.PARTIALLY_COMPATIBLE -> StatusWarning
+                                    CompatibilityVerdict.PARTIALLY_COMPATIBLE,
+                                    CompatibilityVerdict.EXPERIMENTAL_MODE -> StatusWarning
                                     else -> StatusError
                                 }
                             )
@@ -881,17 +883,20 @@ private fun CompatibilityResultStep(
     }
     val verdictColor = when (verdict) {
         CompatibilityVerdict.COMPATIBLE -> StatusSuccess
-        CompatibilityVerdict.PARTIALLY_COMPATIBLE -> StatusWarning
+        CompatibilityVerdict.PARTIALLY_COMPATIBLE,
+        CompatibilityVerdict.EXPERIMENTAL_MODE -> StatusWarning
         CompatibilityVerdict.NOT_COMPATIBLE -> StatusError
     }
     val verdictBg = when (verdict) {
         CompatibilityVerdict.COMPATIBLE -> StatusSuccessContainer
-        CompatibilityVerdict.PARTIALLY_COMPATIBLE -> StatusWarningContainer
+        CompatibilityVerdict.PARTIALLY_COMPATIBLE,
+        CompatibilityVerdict.EXPERIMENTAL_MODE -> StatusWarningContainer
         CompatibilityVerdict.NOT_COMPATIBLE -> StatusErrorContainer
     }
     val verdictIcon = when (verdict) {
         CompatibilityVerdict.COMPATIBLE -> Icons.Filled.CheckCircle
-        CompatibilityVerdict.PARTIALLY_COMPATIBLE -> Icons.Filled.WarningAmber
+        CompatibilityVerdict.PARTIALLY_COMPATIBLE,
+        CompatibilityVerdict.EXPERIMENTAL_MODE -> Icons.Filled.WarningAmber
         CompatibilityVerdict.NOT_COMPATIBLE -> Icons.Filled.ErrorOutline
     }
 
@@ -958,6 +963,13 @@ private fun CompatibilityResultStep(
             ResultDetailRow("Thermal", report.thermalStatus)
             ResultDetailRow("Codecs", report.codecSummary)
             if (!isServer) {
+                ResultDetailRow("RAM Profile", "${report.ramProfile.label} (${report.ramProfile.ramBandLabel} — optimization only)")
+                ResultDetailRow("Safe AI Budget", "${report.dynamicQualityPlan.safeAiBudgetLabel} (OS reserve: ${report.dynamicQualityPlan.osHeadroomReserveLabel})")
+                ResultDetailRow(
+                    "Enhanced Mode",
+                    if (report.enhancedModeEnabled) "Enabled (all 6 hardware tests passed)"
+                    else "Not enabled (${report.selfTestReport.summary})"
+                )
                 ResultDetailRow("Category", "${report.tier.label} (not guaranteed)")
             }
         }

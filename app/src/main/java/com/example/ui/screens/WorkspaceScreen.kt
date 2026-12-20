@@ -361,10 +361,21 @@ fun WorkspaceScreen(
                                 color = TextSecondary
                             )
                             report?.lowResourceProfile?.let { profile ->
+                                val plan = report.dynamicQualityPlan
+                                val enhancedTag = when {
+                                    report.enhancedModeEnabled -> "Enhanced ON"
+                                    plan.ramProfile.isSixGbPlusTier -> "Enhanced gated (hardware/model check failed)"
+                                    else -> "Standard optimization"
+                                }
                                 Text(
-                                    text = "Low-Resource Mode: ${profile.targetResolution.label} · ${profile.targetFps} fps · batch ${profile.batchSize} · ${profile.executionBackend}",
-                                    style = MaterialTheme.typography.labelSmall,
+                                    text = "${plan.ramProfile.label} · Safe AI budget: ${plan.safeAiBudgetLabel} · $enhancedTag",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                                     color = AccentViolet
+                                )
+                                Text(
+                                    text = "Runtime: ${report.runtimeSelection.selectedLabel} · Self-test: ${report.selfTestReport.summary}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = TextMuted
                                 )
                                 profile.thermalWarning?.let { tw ->
                                     Text(
