@@ -10,9 +10,9 @@ on:
       - main
       - master
   workflow_dispatch:
-write-all
-permissions:
-  contents: read
+
+permissions: 
+  write-all
 
 concurrency:
   group: lufash-android-${{ github.ref }}
