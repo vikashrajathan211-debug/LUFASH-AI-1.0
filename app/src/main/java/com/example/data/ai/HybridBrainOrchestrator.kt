@@ -50,7 +50,9 @@ class HybridBrainOrchestrator(
         context: Context,
         request: VideoGenerationRequest,
         onStageChanged: suspend (stage: PipelineStage, progress: Int, message: String) -> Unit,
-        onOperationStarted: suspend (operationName: String) -> Unit
+        onOperationStarted: suspend (operationName: String) -> Unit,
+        onEstimatedSecondsChanged: suspend (estimatedSeconds: Int?) -> Unit = {},
+        onReferenceStatusChanged: suspend (refId: String, status: com.example.data.model.ReferenceUploadStatus, error: String?) -> Unit = { _, _, _ -> }
     ): EngineGenerationResult {
         onStageChanged(
             PipelineStage.HYBRID_ORCHESTRATOR,
@@ -78,7 +80,9 @@ class HybridBrainOrchestrator(
                 onOperationStarted = onOperationStarted,
                 onProgress = { progress, msg ->
                     onStageChanged(PipelineStage.VIDEO_ENGINE, progress, msg)
-                }
+                },
+                onEstimatedSecondsChanged = onEstimatedSecondsChanged,
+                onReferenceStatusChanged = onReferenceStatusChanged
             )
 
             when (result) {

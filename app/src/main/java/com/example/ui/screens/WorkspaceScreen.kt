@@ -3,6 +3,9 @@ package com.example.ui.screens
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -91,9 +94,11 @@ import com.example.ui.components.GlassEntrance
 import com.example.ui.components.GlassGradientButton
 import com.example.ui.components.GlassIconBadge
 import com.example.ui.components.GlassLogoHalo
+import com.example.ui.components.CinematicVideoLoadingScreen
 import com.example.ui.components.LiquidGenerationCard
 import com.example.ui.components.LiquidRenderPhase
 import com.example.ui.components.WaterDropletAccent
+import com.example.data.model.ReferenceUploadStatus
 import com.example.ui.permissions.rememberRenderNotificationGate
 import com.example.ui.theme.AccentBlue
 import com.example.ui.theme.AccentContainer
@@ -157,6 +162,12 @@ fun WorkspaceScreen(
         }
     }
 
+    val singleRefAddPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        uri?.let { viewModel.addReferenceImages(listOf(it.toString())) }
+    }
+
     val replaceRefPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
@@ -165,6 +176,15 @@ fun WorkspaceScreen(
             viewModel.replaceReferenceImage(id, uri.toString())
         }
         replacingRefId = null
+    }
+
+    // Minimal full-screen cinematic video loading timer while generating
+    if (generationState is GenerationUiState.Generating) {
+        CinematicVideoLoadingScreen(
+            estimatedRemainingSeconds = generationState.estimatedRemainingSeconds,
+            onBackCancel = viewModel::cancelActiveGeneration
+        )
+        return
     }
 
     Column(
@@ -235,10 +255,10 @@ fun WorkspaceScreen(
             }
 
             if (workspace.mode.supportsReferenceImages) {
-                val refTitle = if (workspace.mode == GenerationMode.CHARACTER_REFERENCE) {
-                    "Character References (${workspace.referenceImages.size}/${StudioViewModel.MAX_REFERENCE_IMAGES})"
+                val refLabel = if (workspace.mode == GenerationMode.CHARACTER_REFERENCE) {
+                    "Character References"
                 } else {
-                    "Reference Images (${workspace.referenceImages.size}/${StudioViewModel.MAX_REFERENCE_IMAGES})"
+                    "Reference Images"
                 }
                 GlassEntrance {
                     GlassCard(
@@ -247,13 +267,23 @@ fun WorkspaceScreen(
                         elevation = 10.dp
                     ) {
                         ReferenceStripSection(
-                            title = refTitle,
+                            label = refLabel,
                             items = workspace.referenceImages,
                             maxItems = StudioViewModel.MAX_REFERENCE_IMAGES,
+                            modelMaxItems = workspace.selectedEngineMaxReferenceImages,
+                            modelName = workspace.selectedEngineDisplayName,
                             onAdd = {
-                                multiRefPicker.launch(
-                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                )
+                                val remaining = StudioViewModel.MAX_REFERENCE_IMAGES - workspace.referenceImages.size
+                                if (remaining <= 0) return@ReferenceStripSection
+                                if (remaining == 1) {
+                                    singleRefAddPicker.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    )
+                                } else {
+                                    multiRefPicker.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    )
+                                }
                             },
                             onReplace = { id ->
                                 replacingRefId = id
@@ -261,7 +291,11 @@ fun WorkspaceScreen(
                                     PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                                 )
                             },
-                            onRemove = { id -> viewModel.removeReferenceImage(id) }
+                            onRemove = { id -> viewModel.removeReferenceImage(id) },
+                            onRetry = { id ->
+                                viewModel.updateReferenceUploadStatus(id, ReferenceUploadStatus.IDLE, null)
+                                requestNotificationAndGenerate()
+                            }
                         )
                     }
                 }
@@ -827,20 +861,93 @@ private fun FrameUploadSlot(
 
 @Composable
 private fun ReferenceStripSection(
-    title: String,
+    label: String,
     items: List<ReferenceImageItem>,
     maxItems: Int,
+    modelMaxItems: Int,
+    modelName: String,
     onAdd: () -> Unit,
     onReplace: (String) -> Unit,
-    onRemove: (String) -> Unit
+    onRemove: (String) -> Unit,
+    onRetry: (String) -> Unit
 ) {
     val context = LocalContext.current
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-            color = TextPrimary
-        )
+    val atMaxLimit = items.size >= maxItems
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .animateContentSize(
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioLowBouncy,
+                    stiffness = Spring.StiffnessMediumLow
+                )
+            ),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = TextPrimary
+                )
+                Text(
+                    text = "JPG, JPEG, PNG, WEBP",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextMuted
+                )
+            }
+            Surface(
+                shape = CircleShape,
+                color = if (atMaxLimit) StatusErrorContainer else AccentContainer.copy(alpha = 0.78f),
+                border = BorderStroke(
+                    1.dp,
+                    if (atMaxLimit) StatusError.copy(alpha = 0.35f) else GlassPureWhite
+                ),
+                modifier = Modifier.testTag("reference_count_badge")
+            ) {
+                Text(
+                    text = "${items.size}/$maxItems",
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                    color = if (atMaxLimit) StatusError else AccentViolet,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                )
+            }
+        }
+
+        if (modelMaxItems < maxItems) {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = StatusErrorContainer.copy(alpha = 0.7f),
+                border = BorderStroke(1.dp, StatusError.copy(alpha = 0.25f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("model_reference_limit_notice")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Info,
+                        contentDescription = null,
+                        tint = StatusError,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = "$modelName supports up to $modelMaxItems reference image(s).",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = StatusError
+                    )
+                }
+            }
+        }
 
         Row(
             modifier = Modifier
@@ -848,43 +955,73 @@ private fun ReferenceStripSection(
                 .horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            items.forEach { item ->
+            items.forEachIndexed { index, item ->
+                val isFailed = item.uploadStatus == ReferenceUploadStatus.FAILED
                 Box(
                     modifier = Modifier
-                        .size(116.dp)
+                        .size(128.dp)
                         .clip(RoundedCornerShape(16.dp))
-                        .background(GlassPureWhite.copy(alpha = 0.85f))
-                        .border(1.2.dp, GlassBrushes.secondaryAccent, RoundedCornerShape(16.dp))
+                        .background(GlassPureWhite.copy(alpha = 0.90f))
+                        .border(
+                            width = if (isFailed) 1.6.dp else 1.2.dp,
+                            brush = if (isFailed) {
+                                Brush.linearGradient(listOf(StatusError, AccentPink))
+                            } else {
+                                GlassBrushes.secondaryAccent
+                            },
+                            shape = RoundedCornerShape(16.dp)
+                        )
+                        .testTag("reference_thumbnail_$index")
                 ) {
+                    // ContentScale.Fit ensures full original image preview without cropping
                     AsyncImage(
                         model = ImageRequest.Builder(context)
                             .data(item.uriString)
                             .crossfade(true)
                             .build(),
-                        contentDescription = "Reference thumbnail",
+                        contentDescription = "Reference image ${index + 1}",
                         modifier = Modifier
                             .fillMaxSize()
+                            .padding(4.dp)
                             .clickable { onReplace(item.id) },
-                        contentScale = ContentScale.Crop
+                        contentScale = ContentScale.Fit
                     )
+
+                    // Order badge (1..5) preserving reference sequence
+                    Surface(
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(6.dp),
+                        shape = CircleShape,
+                        color = GlassPureWhite.copy(alpha = 0.92f),
+                        border = BorderStroke(1.dp, GlassBorderCool)
+                    ) {
+                        Text(
+                            text = "${index + 1}",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = AccentViolet,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
+
                     // Frosted white replace & remove controls (48dp touch targets preserved)
                     Row(
                         modifier = Modifier
-                            .align(Alignment.TopEnd)
+                            .align(Alignment.BottomCenter)
                             .padding(4.dp)
                             .clip(CircleShape)
-                            .background(GlassPureWhite.copy(alpha = 0.88f))
+                            .background(GlassPureWhite.copy(alpha = 0.90f))
                             .border(1.dp, GlassPureWhite, CircleShape),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         IconButton(
-                            onClick = { onReplace(item.id) },
+                            onClick = { if (isFailed) onRetry(item.id) else onReplace(item.id) },
                             modifier = Modifier.testTag("replace_reference_${item.id}")
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.Refresh,
-                                contentDescription = "Replace reference",
-                                tint = AccentViolet,
+                                contentDescription = if (isFailed) "Retry upload" else "Replace reference ${index + 1}",
+                                tint = if (isFailed) StatusError else AccentViolet,
                                 modifier = Modifier.size(16.dp)
                             )
                         }
@@ -894,45 +1031,86 @@ private fun ReferenceStripSection(
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.Close,
-                                contentDescription = "Remove reference",
+                                contentDescription = "Remove reference ${index + 1}",
                                 tint = StatusError,
                                 modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+
+                    if (item.uploadStatus == ReferenceUploadStatus.UPLOADED) {
+                        Surface(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(6.dp),
+                            shape = CircleShape,
+                            color = StatusSuccessContainer
+                        ) {
+                            Text(
+                                text = "✓",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = StatusSuccess,
+                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
                             )
                         }
                     }
                 }
             }
 
-            if (items.size < maxItems) {
-                Box(
-                    modifier = Modifier
-                        .size(116.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(GlassPureWhite.copy(alpha = 0.72f))
-                        .border(1.dp, GlassBorderCool, RoundedCornerShape(16.dp))
-                        .clickable(onClick = onAdd)
-                        .testTag("add_reference_images_button"),
-                    contentAlignment = Alignment.Center
+            // Add tile — disabled cleanly after reaching 5 images
+            Box(
+                modifier = Modifier
+                    .size(128.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(
+                        GlassPureWhite.copy(alpha = if (atMaxLimit) 0.42f else 0.78f)
+                    )
+                    .border(
+                        1.dp,
+                        if (atMaxLimit) GlassBorderSubtle else GlassBorderCool,
+                        RoundedCornerShape(16.dp)
+                    )
+                    .clickable(enabled = !atMaxLimit, onClick = onAdd)
+                    .testTag("add_reference_images_button"),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.padding(8.dp)
                 ) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        GlassIconBadge(
-                            icon = Icons.Filled.Add,
-                            contentDescription = "Add reference",
-                            containerSize = 36.dp,
-                            iconSize = 20.dp,
-                            tint = AccentViolet,
-                            gradient = GlassBrushes.iconSoftVioletPink
-                        )
-                        Text(
-                            text = "Add Image",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = TextSecondary
-                        )
-                    }
+                    GlassIconBadge(
+                        icon = Icons.Filled.Add,
+                        contentDescription = if (atMaxLimit) "Maximum 5 images allowed" else "Add reference images",
+                        containerSize = 36.dp,
+                        iconSize = 20.dp,
+                        tint = if (atMaxLimit) TextMuted else AccentViolet,
+                        gradient = GlassBrushes.iconSoftVioletPink
+                    )
+                    Text(
+                        text = if (atMaxLimit) "Max 5/5" else "Add Image",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                        color = if (atMaxLimit) TextMuted else TextSecondary
+                    )
                 }
+            }
+        }
+
+        if (atMaxLimit) {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = AccentContainer.copy(alpha = 0.65f),
+                border = BorderStroke(1.dp, GlassPureWhite),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("max_reference_images_notice")
+            ) {
+                Text(
+                    text = "Maximum $maxItems images allowed",
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = AccentViolet,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                )
             }
         }
     }

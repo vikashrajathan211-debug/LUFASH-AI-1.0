@@ -967,3 +967,117 @@ test("Admin login verifies name/mobile/code, locks out repeated failures, restor
   assert.equal(revokedMe.statusCode, 401);
   assert.equal(revokedMe.json.error.code, "SESSION_REVOKED");
 });
+
+test("Reference uploads allow up to 5 images in order, reject > 5, and pass through real ETA without inventing countdowns", async () => {
+  let capturedGenerateBody = null;
+  let pollCount = 0;
+  const mockFetch = async (url, init) => {
+    if (url.endsWith("/v1/lufash/generate")) {
+      capturedGenerateBody = JSON.parse(init.body);
+      return new Response(
+        JSON.stringify({
+          remoteJobId: "gpu_refs_5",
+          status: "PROCESSING",
+          estimatedRemainingSeconds: 155,
+        }),
+        { status: 202, headers: { "Content-Type": "application/json" } }
+      );
+    }
+    if (url.endsWith("/v1/lufash/jobs/gpu_refs_5")) {
+      pollCount += 1;
+      const body =
+        pollCount === 1
+          ? { status: "PROCESSING", estimatedRemainingSeconds: 140 }
+          : { status: "PROCESSING" };
+      return new Response(JSON.stringify(body), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+    return new Response("Not found", { status: 404 });
+  };
+
+  const { handler } = createLufashBackendApp({
+    storageRoot: tempDir,
+    verifyToken: mockVerifyToken,
+    gpuAdapter: new GpuModelServerAdapter({
+      serverUrl: "https://gpu.lufash.internal",
+      apiKey: "server-secret",
+      fetchImpl: mockFetch,
+    }),
+  });
+
+  // Upload 5 valid references (including image/jpg alias)
+  const uploadIds = [];
+  for (let i = 0; i < 5; i++) {
+    const up = await invokeHandler(handler, {
+      method: "POST",
+      url: "/api/v1/uploads",
+      headers: { authorization: "Bearer alice-token" },
+      body: {
+        category: "reference",
+        mimeType: i === 0 ? "image/jpg" : "image/jpeg",
+        base64Data: FAKE_VALID_JPEG,
+        originalName: `ref_${i + 1}.jpg`,
+      },
+    });
+    assert.equal(up.statusCode, 201);
+    uploadIds.push(up.json.uploadId);
+  }
+
+  // Reject 6 reference images explicitly (never silently slice)
+  const tooMany = await invokeHandler(handler, {
+    method: "POST",
+    url: "/api/v1/videos/generate",
+    headers: { authorization: "Bearer alice-token" },
+    body: {
+      mode: "REFERENCE_TO_VIDEO",
+      originalPrompt: "Keep character consistent",
+      model: "lufash_1_0",
+      referenceImages: [...uploadIds, uploadIds[0]].map((uploadId) => ({ uploadId, role: "CHARACTER" })),
+    },
+  });
+  assert.equal(tooMany.statusCode, 400);
+  assert.match(tooMany.json.error.message, /Maximum 5 images allowed/);
+
+  // Accept all 5 reference images in exact order & expose real backend ETA
+  const genRes = await invokeHandler(handler, {
+    method: "POST",
+    url: "/api/v1/videos/generate",
+    headers: { authorization: "Bearer alice-token" },
+    body: {
+      mode: "REFERENCE_TO_VIDEO",
+      originalPrompt: "Keep character consistent across all 5 views",
+      model: "lufash_1_0",
+      referenceImages: uploadIds.map((uploadId) => ({ uploadId, role: "CHARACTER" })),
+    },
+  });
+  assert.equal(genRes.statusCode, 202);
+  assert.equal(genRes.json.estimatedRemainingSeconds, 155);
+  assert.equal(capturedGenerateBody.referenceImages.length, 5);
+  assert.deepEqual(
+    capturedGenerateBody.referenceImages.map((r) => r.order),
+    [0, 1, 2, 3, 4]
+  );
+
+  // Poll 1: real backend ETA updated to 140
+  const poll1 = await invokeHandler(handler, {
+    method: "GET",
+    url: `/api/v1/videos/jobs/${genRes.json.jobId}`,
+    headers: { authorization: "Bearer alice-token" },
+  });
+  assert.equal(poll1.json.estimatedRemainingSeconds, 140);
+
+  // Poll 2: backend omits ETA -> strictly null (never invented)
+  const poll2 = await invokeHandler(handler, {
+    method: "GET",
+    url: `/api/v1/videos/jobs/${genRes.json.jobId}`,
+    headers: { authorization: "Bearer alice-token" },
+  });
+  assert.equal(poll2.json.estimatedRemainingSeconds, null);
+
+  // Health endpoint exposes maxReferenceImages = 5
+  const health = await invokeHandler(handler, { method: "GET", url: "/api/v1/health" });
+  assert.equal(health.json.model.maxReferenceImages, 5);
+});
+

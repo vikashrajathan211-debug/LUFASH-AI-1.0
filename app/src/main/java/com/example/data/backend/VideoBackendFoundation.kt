@@ -30,7 +30,8 @@ data class ValidatedUploadPayload(
     val category: String,
     val mimeType: String,
     val base64Data: String,
-    val originalName: String
+    val originalName: String,
+    val byteLength: Int = 0
 )
 
 data class StructuredBackendRequest(
@@ -87,7 +88,8 @@ data class BackendJobSnapshot(
     val status: JobStatus,
     val videoPath: String?,
     val errorCode: String?,
-    val errorMessage: String?
+    val errorMessage: String?,
+    val estimatedRemainingSeconds: Int? = null
 )
 
 class FileUploadManager(
@@ -110,9 +112,10 @@ class FileUploadManager(
         category: String
     ): ValidatedUploadPayload = withContext(Dispatchers.IO) {
         val uri = Uri.parse(uriString)
-        val rawMime = context.contentResolver.getType(uri)?.lowercase() ?: "image/jpeg"
+        val originalName = queryFileName(context, uri)
+        val rawMime = resolveImageMimeType(context, uri, originalName)
         if (rawMime !in ALLOWED_MIME_TYPES) {
-            throw IllegalArgumentException("Unsupported image format ($rawMime). Use JPEG, PNG, or WEBP.")
+            throw IllegalArgumentException("Unsupported image format ($rawMime). Use JPG, JPEG, PNG, or WEBP.")
         }
 
         val declaredSize = queryFileSizeBytes(context, uri)
@@ -140,12 +143,17 @@ class FileUploadManager(
 
         val scaled = scaleIfNeeded(bitmap)
         val out = ByteArrayOutputStream()
-        val usePng = rawMime == "image/png"
-        scaled.compress(
-            if (usePng) Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG,
-            if (usePng) 100 else 88,
-            out
-        )
+        val (compressFormat, outputMime, quality) = when (rawMime) {
+            "image/png" -> Triple(Bitmap.CompressFormat.PNG, "image/png", 100)
+            "image/webp" -> if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+                Triple(Bitmap.CompressFormat.WEBP_LOSSY, "image/webp", 88)
+            } else {
+                @Suppress("DEPRECATION")
+                Triple(Bitmap.CompressFormat.WEBP, "image/webp", 88)
+            }
+            else -> Triple(Bitmap.CompressFormat.JPEG, "image/jpeg", 88)
+        }
+        scaled.compress(compressFormat, quality, out)
         if (scaled != bitmap) scaled.recycle()
         bitmap.recycle()
 
@@ -156,10 +164,22 @@ class FileUploadManager(
 
         ValidatedUploadPayload(
             category = category,
-            mimeType = if (usePng) "image/png" else "image/jpeg",
+            mimeType = outputMime,
             base64Data = Base64.encodeToString(bytes, Base64.NO_WRAP),
-            originalName = queryFileName(context, uri)
+            originalName = originalName,
+            byteLength = bytes.size
         )
+    }
+
+    private fun resolveImageMimeType(context: Context, uri: Uri, fileName: String): String {
+        val detected = context.contentResolver.getType(uri)?.trim()?.lowercase().orEmpty()
+        if (detected.isNotBlank()) return detected
+        return when (fileName.substringAfterLast('.', "").lowercase()) {
+            "png" -> "image/png"
+            "webp" -> "image/webp"
+            "jpg", "jpeg" -> "image/jpeg"
+            else -> "image/jpeg"
+        }
     }
 
     private fun queryFileSizeBytes(context: Context, uri: Uri): Long {
@@ -192,10 +212,12 @@ class FileUploadManager(
     }
 
     companion object {
+        const val MAX_REFERENCE_IMAGES = 5
+        const val MAX_TOTAL_UPLOAD_BYTES = 25 * 1024 * 1024
         private const val MAX_DIMENSION = 1280
         private const val MAX_SOURCE_BYTES = 25L * 1024L * 1024L
         private const val MAX_ENCODED_BYTES = 10 * 1024 * 1024
-        private val ALLOWED_MIME_TYPES = setOf("image/jpeg", "image/jpg", "image/png", "image/webp")
+        val ALLOWED_MIME_TYPES = setOf("image/jpeg", "image/jpg", "image/png", "image/webp")
     }
 }
 
@@ -220,8 +242,13 @@ class GenerationRequestManager {
                 "First Frame / Last Frame requires both uploaded frames."
             }
             GenerationMode.REFERENCE_TO_VIDEO,
-            GenerationMode.CHARACTER_REFERENCE -> require(referenceUploads.isNotEmpty()) {
-                "${request.mode.title} requires at least one uploaded reference image."
+            GenerationMode.CHARACTER_REFERENCE -> {
+                require(referenceUploads.isNotEmpty()) {
+                    "${request.mode.title} requires at least one uploaded reference image."
+                }
+                require(referenceUploads.size <= FileUploadManager.MAX_REFERENCE_IMAGES) {
+                    "Maximum ${FileUploadManager.MAX_REFERENCE_IMAGES} images allowed."
+                }
             }
         }
 
@@ -347,12 +374,22 @@ class VideoGenerationApi(
 
     private fun parseJobSnapshot(json: JSONObject): BackendJobSnapshot {
         val errObj = json.optJSONObject("error")
+        val rawEta = when {
+            json.has("estimatedRemainingSeconds") && !json.isNull("estimatedRemainingSeconds") ->
+                json.optInt("estimatedRemainingSeconds", -1)
+            json.has("etaSeconds") && !json.isNull("etaSeconds") ->
+                json.optInt("etaSeconds", -1)
+            json.has("estimated_seconds") && !json.isNull("estimated_seconds") ->
+                json.optInt("estimated_seconds", -1)
+            else -> -1
+        }
         return BackendJobSnapshot(
             jobId = json.optString("jobId", ""),
             status = JobStatus.safeValueOf(json.optString("status", JobStatus.WAITING.name)),
             videoPath = json.optString("videoUrl", "").takeIf { it.isNotBlank() && it != "null" },
             errorCode = errObj?.optString("code"),
-            errorMessage = errObj?.optString("message")
+            errorMessage = errObj?.optString("message"),
+            estimatedRemainingSeconds = rawEta.takeIf { it >= 0 }
         )
     }
 

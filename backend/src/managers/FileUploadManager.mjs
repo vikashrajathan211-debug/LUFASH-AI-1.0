@@ -9,6 +9,7 @@ import {
 
 const ALLOWED_MIME_TYPES = new Map([
   ["image/jpeg", "jpg"],
+  ["image/jpg", "jpg"],
   ["image/png", "png"],
   ["image/webp", "webp"],
 ]);
@@ -34,10 +35,11 @@ export class FileUploadManager {
       );
     }
 
-    const normalizedMime = String(mimeType || "").trim().toLowerCase();
+    const rawMime = String(mimeType || "").trim().toLowerCase();
+    const normalizedMime = rawMime === "image/jpg" ? "image/jpeg" : rawMime;
     const ext = ALLOWED_MIME_TYPES.get(normalizedMime);
     if (!ext) {
-      throw new UploadValidationError("Unsupported image type. Allowed: JPEG, PNG, WEBP.");
+      throw new UploadValidationError("Unsupported image type. Allowed: JPG, JPEG, PNG, WEBP.");
     }
 
     if (typeof base64Data !== "string" || base64Data.trim().length === 0) {
@@ -111,6 +113,7 @@ export class FileUploadManager {
     return {
       uploadId: record.uploadId,
       mimeType: record.mimeType,
+      byteLength: bytes.byteLength,
       base64: bytes.toString("base64"),
     };
   }

@@ -93,6 +93,12 @@ data class StudioWorkspaceState(
             .firstOrNull { it.id == selectedEngineId }
             ?.supportedResolutions
             ?: listOf(VideoResolution.RES_720P, VideoResolution.RES_1080P)
+
+    val selectedEngineMaxReferenceImages: Int
+        get() = availableEngines
+            .firstOrNull { it.id == selectedEngineId }
+            ?.maxReferenceImages
+            ?: StudioViewModel.MAX_REFERENCE_IMAGES
 }
 
 sealed interface GenerationUiState {
@@ -101,7 +107,8 @@ sealed interface GenerationUiState {
         val jobId: String,
         val progress: Int,
         val statusMessage: String,
-        val operationName: String = ""
+        val operationName: String = "",
+        val estimatedRemainingSeconds: Int? = null
     ) : GenerationUiState
 
     data class Success(
@@ -352,13 +359,23 @@ class StudioViewModel(
     fun addReferenceImages(uriStrings: List<String>) {
         if (uriStrings.isEmpty()) return
         val currentMode = _workspace.value.mode
+        val existingCount = _workspace.value.referenceImages.size
+        val remaining = (MAX_REFERENCE_IMAGES - existingCount).coerceAtLeast(0)
+        if (remaining == 0) {
+            _actionMessage.value = "Maximum $MAX_REFERENCE_IMAGES images allowed."
+            return
+        }
+        val toAdd = uriStrings.take(remaining)
+        if (uriStrings.size > remaining) {
+            _actionMessage.value = "Maximum $MAX_REFERENCE_IMAGES images allowed. Added ${toAdd.size} image(s)."
+        }
         val role = if (currentMode == GenerationMode.CHARACTER_REFERENCE) {
             ReferenceRole.CHARACTER
         } else {
             ReferenceRole.ASSET
         }
         updateCurrentModeDraft { draft ->
-            val newItems = uriStrings.map { uri ->
+            val newItems = toAdd.map { uri ->
                 ReferenceImageItem(
                     id = UUID.randomUUID().toString(),
                     uriString = uri,
@@ -376,7 +393,27 @@ class StudioViewModel(
         updateCurrentModeDraft { draft ->
             draft.copy(
                 referenceImages = draft.referenceImages.map {
-                    if (it.id == id) it.copy(uriString = newUriString) else it
+                    if (it.id == id) {
+                        it.copy(
+                            uriString = newUriString,
+                            uploadStatus = com.example.data.model.ReferenceUploadStatus.IDLE,
+                            uploadError = null
+                        )
+                    } else it
+                }
+            )
+        }
+    }
+
+    fun updateReferenceUploadStatus(
+        id: String,
+        status: com.example.data.model.ReferenceUploadStatus,
+        error: String? = null
+    ) {
+        updateCurrentModeDraft { draft ->
+            draft.copy(
+                referenceImages = draft.referenceImages.map {
+                    if (it.id == id) it.copy(uploadStatus = status, uploadError = error) else it
                 }
             )
         }
@@ -480,6 +517,9 @@ class StudioViewModel(
                 if (w.referenceImages.isEmpty()) {
                     return "Upload at least one reference image for Omni Reference."
                 }
+                if (w.referenceImages.size > w.selectedEngineMaxReferenceImages) {
+                    return "${w.selectedEngineDisplayName} supports up to ${w.selectedEngineMaxReferenceImages} reference image(s)."
+                }
                 if (w.prompt.isBlank()) {
                     return "Enter a prompt describing how to use your reference images."
                 }
@@ -503,6 +543,9 @@ class StudioViewModel(
             GenerationMode.CHARACTER_REFERENCE -> {
                 if (w.referenceImages.isEmpty()) {
                     return "Upload at least one character reference image."
+                }
+                if (w.referenceImages.size > w.selectedEngineMaxReferenceImages) {
+                    return "${w.selectedEngineDisplayName} supports up to ${w.selectedEngineMaxReferenceImages} character reference image(s)."
                 }
                 if (w.prompt.isBlank()) {
                     return "Enter a prompt describing the character scene."
@@ -590,19 +633,21 @@ class StudioViewModel(
             _generationState.value = GenerationUiState.Generating(
                 jobId = jobId,
                 progress = 8,
-                statusMessage = "Connecting to ${engine.info.displayName}..."
+                statusMessage = "Connecting to ${engine.info.displayName}...",
+                estimatedRemainingSeconds = null
             )
 
             val result = orchestrator.executePipeline(
                 context = context.applicationContext,
                 request = request,
                 onStageChanged = { stage, progress, msg ->
-                    val opName = (_generationState.value as? GenerationUiState.Generating)?.operationName.orEmpty()
+                    val current = _generationState.value as? GenerationUiState.Generating
                     _generationState.value = GenerationUiState.Generating(
                         jobId = jobId,
                         progress = progress,
                         statusMessage = "${stage.label}: $msg",
-                        operationName = opName
+                        operationName = current?.operationName.orEmpty(),
+                        estimatedRemainingSeconds = current?.estimatedRemainingSeconds
                     )
                 },
                 onOperationStarted = { opName ->
@@ -616,6 +661,15 @@ class StudioViewModel(
                         progress = 28,
                         operationName = opName
                     )
+                },
+                onEstimatedSecondsChanged = { etaSec ->
+                    val current = _generationState.value as? GenerationUiState.Generating
+                    if (current != null) {
+                        _generationState.value = current.copy(estimatedRemainingSeconds = etaSec)
+                    }
+                },
+                onReferenceStatusChanged = { refId, status, err ->
+                    updateReferenceUploadStatus(refId, status, err)
                 }
             )
 
@@ -754,7 +808,7 @@ class StudioViewModel(
 
     companion object {
         private const val TAG = "StudioViewModel"
-        const val MAX_REFERENCE_IMAGES = 6
+        const val MAX_REFERENCE_IMAGES = 5
 
         fun provideFactory(currentUserId: String?): ViewModelProvider.Factory = viewModelFactory {
             initializer {

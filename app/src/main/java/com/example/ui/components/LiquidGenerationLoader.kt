@@ -38,6 +38,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -588,3 +589,470 @@ private fun LiquidGlassOrb(
         }
     }
 }
+
+/**
+ * Formats a non-negative second count as `MM:SS` (e.g., 155 -> "02:35").
+ */
+internal fun formatEstimatedMmSs(totalSeconds: Int): String {
+    val safe = totalSeconds.coerceAtLeast(0)
+    val mins = safe / 60
+    val secs = safe % 60
+    return "%02d:%02d".format(mins, secs)
+}
+
+/**
+ * Minimal cinematic full-screen video generation loading overlay.
+ *
+ * STRICT UI RULE: displays ONLY:
+ * 1. LUFASH AI logo at the top
+ * 2. One large animated 3D circular liquid-glass timer in the center
+ * 3. Estimated remaining time (`MM:SS`) from real backend ETA — OR an animated waiting
+ *    indicator + "Estimated time unavailable" when the backend does not report an ETA
+ * 4. "Your video is being created..."
+ *
+ * Never invents fake countdowns, fake progress percentages, stages, or checklists.
+ */
+@Composable
+fun CinematicVideoLoadingScreen(
+    estimatedRemainingSeconds: Int?,
+    onBackCancel: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    androidx.activity.compose.BackHandler(onBack = onBackCancel)
+
+    val context = LocalContext.current
+    val reducedMotion = remember(context) { isLowPerformanceOrReducedMotion(context) }
+
+    // Track real backend ETA smoothly without inventing an estimate when null.
+    val displayedSecondsState = androidx.compose.runtime.remember {
+        androidx.compose.runtime.mutableStateOf(estimatedRemainingSeconds?.coerceAtLeast(0))
+    }
+    androidx.compose.runtime.LaunchedEffect(estimatedRemainingSeconds) {
+        if (estimatedRemainingSeconds == null) {
+            displayedSecondsState.value = null
+            return@LaunchedEffect
+        }
+        var current = estimatedRemainingSeconds.coerceAtLeast(0)
+        displayedSecondsState.value = current
+        while (current > 0) {
+            kotlinx.coroutines.delay(1_000L)
+            current -= 1
+            displayedSecondsState.value = current
+        }
+    }
+
+    val infiniteTransition = rememberInfiniteTransition(label = "cinematic_timer_wave")
+    val wavePhase = if (!reducedMotion) {
+        infiniteTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = (PI * 2.0).toFloat(),
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 7200, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "wave_phase"
+        ).value
+    } else 0.8f
+
+    val ringRotation = if (!reducedMotion) {
+        infiniteTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 3600, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "ring_rotation"
+        ).value
+    } else 35f
+
+    val counterRotation = if (!reducedMotion) {
+        infiniteTransition.animateFloat(
+            initialValue = 360f,
+            targetValue = 0f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 6200, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "counter_rotation"
+        ).value
+    } else 180f
+
+    val wavePath1 = remember { androidx.compose.ui.graphics.Path() }
+    val wavePath2 = remember { androidx.compose.ui.graphics.Path() }
+    val wavePath3 = remember { androidx.compose.ui.graphics.Path() }
+
+    val deepNavyTop = Color(0xFF030716)
+    val deepNavyMid = Color(0xFF07112B)
+    val deepNavyBot = Color(0xFF0B0E2A)
+    val liquidBlue = Color(0xFF3B82F6)
+    val liquidCyan = Color(0xFF22D3EE)
+    val liquidPurple = Color(0xFF8B5CF6)
+    val crystalWhite = Color(0xFFFFFFFF)
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .testTag("cinematic_loading_screen")
+    ) {
+        // Deep navy cinematic background with flowing blue, purple, and cyan liquid waves
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val w = size.width
+            val h = size.height
+            if (w <= 0f || h <= 0f) return@Canvas
+
+            drawRect(
+                brush = Brush.verticalGradient(
+                    colors = listOf(deepNavyTop, deepNavyMid, deepNavyBot)
+                )
+            )
+
+            // Ambient radial liquid glow pools
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(liquidBlue.copy(alpha = 0.28f), Color.Transparent),
+                    center = Offset(w * (0.2f + 0.12f * cos(wavePhase)), h * 0.24f),
+                    radius = maxOf(w, h) * 0.56f
+                ),
+                center = Offset(w * (0.2f + 0.12f * cos(wavePhase)), h * 0.24f),
+                radius = maxOf(w, h) * 0.56f
+            )
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(liquidPurple.copy(alpha = 0.28f), Color.Transparent),
+                    center = Offset(w * (0.82f + 0.10f * sin(wavePhase)), h * 0.58f),
+                    radius = maxOf(w, h) * 0.58f
+                ),
+                center = Offset(w * (0.82f + 0.10f * sin(wavePhase)), h * 0.58f),
+                radius = maxOf(w, h) * 0.58f
+            )
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(liquidCyan.copy(alpha = 0.20f), Color.Transparent),
+                    center = Offset(w * 0.5f, h * (0.86f + 0.04f * sin(wavePhase * 1.2f))),
+                    radius = maxOf(w, h) * 0.48f
+                ),
+                center = Offset(w * 0.5f, h * (0.86f + 0.04f * sin(wavePhase * 1.2f))),
+                radius = maxOf(w, h) * 0.48f
+            )
+
+            fun fillWave(
+                path: androidx.compose.ui.graphics.Path,
+                baseYRatio: Float,
+                ampRatio: Float,
+                freq: Float,
+                phaseShift: Float
+            ) {
+                path.reset()
+                val steps = 36
+                val stepX = w / steps
+                path.moveTo(0f, h)
+                for (i in 0..steps) {
+                    val nx = i.toFloat() / steps
+                    val x = i * stepX
+                    val y = h * baseYRatio +
+                        sin(nx * freq * PI.toFloat() + wavePhase + phaseShift) * (h * ampRatio) +
+                        cos(nx * (freq * 1.4f) * PI.toFloat() - wavePhase * 0.7f) * (h * ampRatio * 0.35f)
+                    path.lineTo(x, y)
+                }
+                path.lineTo(w, h)
+                path.close()
+            }
+
+            fillWave(wavePath1, 0.72f, 0.045f, 2.0f, 0.0f)
+            drawPath(
+                path = wavePath1,
+                brush = Brush.horizontalGradient(
+                    colors = listOf(
+                        liquidBlue.copy(alpha = 0.24f),
+                        liquidPurple.copy(alpha = 0.28f),
+                        liquidCyan.copy(alpha = 0.20f)
+                    )
+                )
+            )
+            drawPath(
+                path = wavePath1,
+                brush = Brush.horizontalGradient(
+                    colors = listOf(
+                        Color.Transparent,
+                        liquidCyan.copy(alpha = 0.45f),
+                        liquidPurple.copy(alpha = 0.45f),
+                        Color.Transparent
+                    )
+                ),
+                style = Stroke(width = 1.6.dp.toPx())
+            )
+
+            fillWave(wavePath2, 0.79f, 0.038f, 2.4f, 1.8f)
+            drawPath(
+                path = wavePath2,
+                brush = Brush.horizontalGradient(
+                    colors = listOf(
+                        liquidPurple.copy(alpha = 0.30f),
+                        liquidBlue.copy(alpha = 0.26f),
+                        liquidCyan.copy(alpha = 0.24f)
+                    )
+                )
+            )
+
+            fillWave(wavePath3, 0.87f, 0.028f, 1.8f, 3.4f)
+            drawPath(
+                path = wavePath3,
+                brush = Brush.horizontalGradient(
+                    colors = listOf(
+                        liquidCyan.copy(alpha = 0.22f),
+                        liquidBlue.copy(alpha = 0.28f),
+                        liquidPurple.copy(alpha = 0.24f)
+                    )
+                )
+            )
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 24.dp, vertical = 48.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.SpaceBetween
+        ) {
+            // 1. LUFASH AI Logo at the top
+            Box(
+                modifier = Modifier.padding(top = 12.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Surface(
+                    modifier = Modifier.size(72.dp),
+                    shape = CircleShape,
+                    color = crystalWhite.copy(alpha = 0.08f),
+                    border = BorderStroke(
+                        1.4.dp,
+                        Brush.linearGradient(
+                            listOf(
+                                crystalWhite.copy(alpha = 0.65f),
+                                liquidCyan.copy(alpha = 0.55f),
+                                liquidPurple.copy(alpha = 0.50f)
+                            )
+                        )
+                    )
+                ) {
+                    androidx.compose.foundation.Image(
+                        painter = androidx.compose.ui.res.painterResource(id = com.example.R.drawable.ic_studio_emblem),
+                        contentDescription = "Lufash AI",
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(6.dp)
+                            .clip(CircleShape),
+                        contentScale = androidx.compose.ui.layout.ContentScale.Fit
+                    )
+                }
+            }
+
+            // 2. Large Animated 3D Circular Liquid-Glass Timer in the center
+            val etaSeconds = displayedSecondsState.value
+            Box(
+                modifier = Modifier
+                    .size(286.dp)
+                    .testTag("cinematic_timer_circle"),
+                contentAlignment = Alignment.Center
+            ) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val cx = size.width / 2f
+                    val cy = size.height / 2f
+                    val outerR = minOf(size.width, size.height) * 0.46f
+                    val ringR = outerR * 0.92f
+                    val innerR = outerR * 0.79f
+
+                    // Outer soft neon liquid halo
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                liquidCyan.copy(alpha = 0.24f),
+                                liquidPurple.copy(alpha = 0.16f),
+                                Color.Transparent
+                            ),
+                            center = Offset(cx, cy),
+                            radius = outerR * 1.18f
+                        ),
+                        radius = outerR * 1.18f,
+                        center = Offset(cx, cy)
+                    )
+
+                    // Thick outer glass bezel body
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                crystalWhite.copy(alpha = 0.16f),
+                                liquidBlue.copy(alpha = 0.12f),
+                                Color(0xCC0A1332)
+                            ),
+                            center = Offset(cx - outerR * 0.22f, cy - outerR * 0.28f),
+                            radius = outerR * 1.35f
+                        ),
+                        radius = outerR,
+                        center = Offset(cx, cy)
+                    )
+
+                    // Thick glowing glass edge rim
+                    drawCircle(
+                        brush = Brush.linearGradient(
+                            colors = listOf(
+                                crystalWhite.copy(alpha = 0.85f),
+                                liquidCyan.copy(alpha = 0.65f),
+                                liquidPurple.copy(alpha = 0.65f),
+                                crystalWhite.copy(alpha = 0.35f)
+                            )
+                        ),
+                        radius = outerR,
+                        center = Offset(cx, cy),
+                        style = Stroke(width = 2.6.dp.toPx())
+                    )
+
+                    // Rotating luminous liquid ring
+                    rotate(ringRotation, pivot = Offset(cx, cy)) {
+                        drawArc(
+                            brush = Brush.sweepGradient(
+                                colors = listOf(
+                                    Color.Transparent,
+                                    liquidCyan,
+                                    liquidBlue,
+                                    liquidPurple,
+                                    crystalWhite.copy(alpha = 0.92f),
+                                    Color.Transparent
+                                ),
+                                center = Offset(cx, cy)
+                            ),
+                            startAngle = 0f,
+                            sweepAngle = if (etaSeconds != null) 300f else 220f,
+                            useCenter = false,
+                            topLeft = Offset(cx - ringR, cy - ringR),
+                            size = Size(ringR * 2f, ringR * 2f),
+                            style = Stroke(width = 7.dp.toPx(), cap = StrokeCap.Round)
+                        )
+                    }
+
+                    // Counter-rotating fine glass caustic filament
+                    if (!reducedMotion) {
+                        val threadR = ringR * 0.90f
+                        rotate(counterRotation, pivot = Offset(cx, cy)) {
+                            drawArc(
+                                brush = Brush.sweepGradient(
+                                    colors = listOf(
+                                        Color.Transparent,
+                                        liquidPurple.copy(alpha = 0.72f),
+                                        crystalWhite.copy(alpha = 0.88f),
+                                        liquidCyan.copy(alpha = 0.60f),
+                                        Color.Transparent
+                                    ),
+                                    center = Offset(cx, cy)
+                                ),
+                                startAngle = 0f,
+                                sweepAngle = 140f,
+                                useCenter = false,
+                                topLeft = Offset(cx - threadR, cy - threadR),
+                                size = Size(threadR * 2f, threadR * 2f),
+                                style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round)
+                            )
+                        }
+                    }
+
+                    // Deep translucent inner dome
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                Color(0xD814214A),
+                                Color(0xEB081028),
+                                Color(0xF5040818)
+                            ),
+                            center = Offset(cx - innerR * 0.25f, cy - innerR * 0.30f),
+                            radius = innerR * 1.45f
+                        ),
+                        radius = innerR,
+                        center = Offset(cx, cy)
+                    )
+
+                    // Curved top specular glass reflection arc
+                    drawArc(
+                        brush = Brush.verticalGradient(
+                            colors = listOf(crystalWhite.copy(alpha = 0.62f), Color.Transparent)
+                        ),
+                        startAngle = 205f,
+                        sweepAngle = 130f,
+                        useCenter = false,
+                        topLeft = Offset(cx - innerR * 0.82f, cy - innerR * 0.86f),
+                        size = Size(innerR * 1.64f, innerR * 0.94f),
+                        style = Stroke(width = 3.5.dp.toPx(), cap = StrokeCap.Round)
+                    )
+
+                    // Crisp inner bevel
+                    drawCircle(
+                        brush = Brush.verticalGradient(
+                            colors = listOf(
+                                crystalWhite.copy(alpha = 0.45f),
+                                Color.Transparent,
+                                liquidCyan.copy(alpha = 0.28f)
+                            )
+                        ),
+                        radius = innerR,
+                        center = Offset(cx, cy),
+                        style = Stroke(width = 1.2.dp.toPx())
+                    )
+                }
+
+                // 3 & 4. Strictly minimal text inside the circular timer
+                Column(
+                    modifier = Modifier.padding(horizontal = 36.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (etaSeconds != null) {
+                        Text(
+                            text = "Estimated Time",
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontWeight = FontWeight.Medium
+                            ),
+                            color = Color(0xFFBFD4FF),
+                            textAlign = TextAlign.Center
+                        )
+                        Text(
+                            text = formatEstimatedMmSs(etaSeconds),
+                            style = MaterialTheme.typography.displayMedium.copy(
+                                fontWeight = FontWeight.Bold
+                            ),
+                            color = crystalWhite,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.testTag("cinematic_timer_countdown")
+                        )
+                    } else {
+                        androidx.compose.material3.CircularProgressIndicator(
+                            modifier = Modifier.size(30.dp),
+                            color = liquidCyan,
+                            trackColor = crystalWhite.copy(alpha = 0.14f),
+                            strokeWidth = 3.dp
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = "Estimated time unavailable",
+                            style = MaterialTheme.typography.titleSmall.copy(
+                                fontWeight = FontWeight.SemiBold
+                            ),
+                            color = crystalWhite,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.testTag("cinematic_timer_unavailable")
+                        )
+                    }
+
+                    Text(
+                        text = "Your video is being created...",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color(0xFFD6E2FF).copy(alpha = 0.88f),
+                        textAlign = TextAlign.Center
+                    )
+                }
+            }
+
+            // Symmetric spacer to keep the 3D circular timer optically centered
+            Spacer(modifier = Modifier.height(48.dp))
+        }
+    }
+}
+

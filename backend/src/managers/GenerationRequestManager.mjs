@@ -14,6 +14,8 @@ export const SUPPORTED_QUALITIES = Object.freeze(["720p", "1080p"]);
 export const SUPPORTED_LENSES = Object.freeze(["14", "24", "35", "50", "85", "135"]);
 export const LUFASH_MODEL_ID = "lufash_1_0";
 export const LUFASH_MODEL_NAME = "Lufash 1.0";
+export const MAX_REFERENCE_IMAGES = 5;
+export const MAX_TOTAL_REFERENCE_BYTES = 25 * 1024 * 1024;
 
 export class GenerationRequestManager {
   validateAndNormalize(rawPayload, { userId } = {}) {
@@ -70,16 +72,22 @@ export class GenerationRequestManager {
       rawPayload.lastFrameUploadId,
       rawPayload.lastFrameBase64
     );
-    const referenceImages = Array.isArray(rawPayload.referenceImages)
+    const rawReferences = Array.isArray(rawPayload.referenceImages)
       ? rawPayload.referenceImages
-          .slice(0, 6)
-          .map((item) => ({
-            uploadId: typeof item?.uploadId === "string" ? item.uploadId.trim() : null,
-            base64: typeof item?.base64 === "string" ? item.base64.trim() : null,
-            role: typeof item?.role === "string" ? item.role.trim() : "ASSET",
-          }))
-          .filter((item) => item.uploadId || item.base64)
       : [];
+    if (rawReferences.length > MAX_REFERENCE_IMAGES) {
+      throw new ValidationError(
+        `Maximum ${MAX_REFERENCE_IMAGES} images allowed. Received ${rawReferences.length} reference images.`
+      );
+    }
+    const referenceImages = rawReferences
+      .map((item, idx) => ({
+        uploadId: typeof item?.uploadId === "string" ? item.uploadId.trim() : null,
+        base64: typeof item?.base64 === "string" ? item.base64.trim() : null,
+        role: typeof item?.role === "string" ? item.role.trim() : "ASSET",
+        order: idx,
+      }))
+      .filter((item) => item.uploadId || item.base64);
 
     if (mode === "IMAGE_TO_VIDEO" && !firstFrameRef) {
       throw new ValidationError("Image to Video requires a starting image.");

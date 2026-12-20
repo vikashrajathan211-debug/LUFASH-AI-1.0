@@ -91,9 +91,17 @@ export class GpuModelServerAdapter {
     if (!data?.remoteJobId) {
       throw new GpuServerError("GPU server response missing remoteJobId.");
     }
+    const rawEta =
+      data.estimatedRemainingSeconds ??
+      data.etaSeconds ??
+      data.estimated_seconds ??
+      null;
+    const etaNum = rawEta !== null && rawEta !== undefined && rawEta !== "" ? Number(rawEta) : NaN;
     return {
       remoteJobId: String(data.remoteJobId),
       status: String(data.status || "PROCESSING"),
+      estimatedRemainingSeconds:
+        Number.isFinite(etaNum) && etaNum >= 0 ? Math.round(etaNum) : null,
     };
   }
 

@@ -104,14 +104,15 @@ fun LoginScreen(
     onContinueWithMobile: () -> Unit,
     onContinueWithEmail: () -> Unit,
     onContinueAsGuest: () -> Unit,
-    onAdminAuthSuccess: () -> Unit = onGoogleAuthSuccess
+    onAdminAuthSuccess: () -> Unit = onGoogleAuthSuccess,
+    initialError: String? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
 
     var isSigningIn by remember { mutableStateOf(false) }
-    var authError by remember { mutableStateOf<String?>(null) }
+    var authError by remember(initialError) { mutableStateOf(initialError) }
 
     var adminName by remember { mutableStateOf("") }
     var adminMobile by remember { mutableStateOf("") }
@@ -275,6 +276,7 @@ fun LoginScreen(
                             // Prominent Continue with Google gradient button
                             GlassGradientButton(
                                 onClick = {
+                                    if (isSigningIn || isAdminSigningIn) return@GlassGradientButton
                                     authError = null
                                     isSigningIn = true
                                     onGoogleSignInClicked(

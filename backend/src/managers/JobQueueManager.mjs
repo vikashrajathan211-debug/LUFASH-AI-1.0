@@ -63,6 +63,7 @@ export class JobQueueManager {
       resolution: normalizedRequest.resolution,
       status: JOB_STATUS.WAITING,
       remoteJobId: "",
+      estimatedRemainingSeconds: null,
       error: null,
       videoOutputRef: null,
       videoOutputPath: null,
@@ -86,6 +87,7 @@ export class JobQueueManager {
       return await this.jobStore.update(jobId, {
         status: nextStatus,
         remoteJobId: dispatchResult.remoteJobId,
+        estimatedRemainingSeconds: parseOptionalEtaSeconds(dispatchResult),
       });
     } catch (err) {
       this.statusManager.assertValidTransition(JOB_STATUS.WAITING, JOB_STATUS.FAILED, {
@@ -118,9 +120,20 @@ export class JobQueueManager {
       const remote = await this.modelAdapter.syncRemoteStatus(job.remoteJobId);
       const remoteStatus = String(remote.status || "").toUpperCase();
 
+      const remoteEta = parseOptionalEtaSeconds(remote);
+
       if (remoteStatus === JOB_STATUS.PROCESSING && job.status === JOB_STATUS.WAITING) {
         this.statusManager.assertValidTransition(job.status, JOB_STATUS.PROCESSING);
-        return await this.jobStore.update(jobId, { status: JOB_STATUS.PROCESSING });
+        return await this.jobStore.update(jobId, {
+          status: JOB_STATUS.PROCESSING,
+          estimatedRemainingSeconds: remoteEta,
+        });
+      }
+
+      if (remoteStatus === JOB_STATUS.PROCESSING && remoteEta !== job.estimatedRemainingSeconds) {
+        return await this.jobStore.update(jobId, {
+          estimatedRemainingSeconds: remoteEta,
+        });
       }
 
       if (remoteStatus === JOB_STATUS.FAILED) {
@@ -130,6 +143,7 @@ export class JobQueueManager {
         });
         return await this.jobStore.update(jobId, {
           status: JOB_STATUS.FAILED,
+          estimatedRemainingSeconds: null,
           error: { code: "GPU_GENERATION_FAILED", message: errorMsg },
         });
       }
@@ -146,6 +160,7 @@ export class JobQueueManager {
         });
         return await this.jobStore.update(jobId, {
           status: JOB_STATUS.COMPLETED,
+          estimatedRemainingSeconds: 0,
           videoOutputRef: saved.videoOutputRef,
           videoOutputPath: saved.privatePath,
         });
@@ -172,9 +187,26 @@ export function sanitizeJobResponse(job) {
     aspectRatio: job.aspectRatio,
     resolution: job.resolution,
     status: job.status,
+    estimatedRemainingSeconds:
+      typeof job.estimatedRemainingSeconds === "number" && Number.isFinite(job.estimatedRemainingSeconds)
+        ? Math.max(0, Math.round(job.estimatedRemainingSeconds))
+        : null,
     error: job.error,
     videoUrl: job.status === JOB_STATUS.COMPLETED ? `/api/v1/videos/jobs/${job.jobId}/video` : null,
     createdAt: job.createdAt,
     updatedAt: job.updatedAt,
   };
+}
+
+function parseOptionalEtaSeconds(source) {
+  if (!source || typeof source !== "object") return null;
+  const candidate =
+    source.estimatedRemainingSeconds ??
+    source.etaSeconds ??
+    source.estimated_seconds ??
+    null;
+  if (candidate === null || candidate === undefined || candidate === "") return null;
+  const num = Number(candidate);
+  if (!Number.isFinite(num) || num < 0) return null;
+  return Math.round(num);
 }

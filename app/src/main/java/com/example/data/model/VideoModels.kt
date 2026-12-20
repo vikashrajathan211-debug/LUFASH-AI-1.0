@@ -137,10 +137,19 @@ enum class ReferenceRole(val label: String, val apiType: String) {
     STYLE("Style / Scene", "style")
 }
 
+enum class ReferenceUploadStatus {
+    IDLE,
+    UPLOADING,
+    UPLOADED,
+    FAILED
+}
+
 data class ReferenceImageItem(
     val id: String,
     val uriString: String,
-    val role: ReferenceRole = ReferenceRole.ASSET
+    val role: ReferenceRole = ReferenceRole.ASSET,
+    val uploadStatus: ReferenceUploadStatus = ReferenceUploadStatus.IDLE,
+    val uploadError: String? = null
 )
 
 data class ModeDraftState(

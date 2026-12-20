@@ -56,11 +56,13 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
+import androidx.compose.material3.CircularProgressIndicator
 import com.example.data.auth.AdminAuthClient
-import com.example.data.auth.attemptAutoSignIn
 import com.example.data.auth.onGoogleSignInClicked
+import com.example.data.auth.shouldForceSignOutOnTokenError
 import com.example.data.auth.signOutUser
 import com.example.data.model.SessionMode
+import com.google.firebase.auth.FirebaseAuthException
 import com.example.ui.components.CinematicStudioBackground
 import com.example.ui.components.GlassBrushes
 import com.example.ui.components.GlassGradientButton
@@ -102,10 +104,12 @@ fun AppNavigation() {
     val credentialManager = remember(context) { CredentialManager.create(context) }
 
     var firebaseUser by remember { mutableStateOf(Firebase.auth.currentUser) }
+    var authStateInitialized by remember { mutableStateOf(Firebase.auth.currentUser != null) }
     var customTokenEmail by remember { mutableStateOf("") }
     var isAdminSession by remember { mutableStateOf(false) }
     var adminDisplayName by remember { mutableStateOf("") }
     var sessionAuthMethod by remember { mutableStateOf("") }
+    var sessionErrorNotice by remember { mutableStateOf<String?>(null) }
     var isGuestMode by remember { mutableStateOf(false) }
     var showPhoneLogin by remember { mutableStateOf(false) }
     var showEmailLogin by remember { mutableStateOf(false) }
@@ -113,8 +117,11 @@ fun AppNavigation() {
 
     DisposableEffect(Unit) {
         val listener = FirebaseAuth.AuthStateListener { auth ->
-            firebaseUser = auth.currentUser
-            if (auth.currentUser != null) {
+            val current = auth.currentUser
+            firebaseUser = current
+            authStateInitialized = true
+            if (current != null) {
+                sessionErrorNotice = null
                 isGuestMode = false
                 showPhoneLogin = false
                 showEmailLogin = false
@@ -138,10 +145,19 @@ fun AppNavigation() {
             sessionAuthMethod = ""
         } else {
             val claims = try {
+                // Firebase SDK automatically refreshes expired access tokens transparently.
                 user.getIdToken(false).await().claims
             } catch (e: CancellationException) {
                 throw e
+            } catch (e: FirebaseAuthException) {
+                if (shouldForceSignOutOnTokenError(e.errorCode)) {
+                    sessionErrorNotice = "Your session expired or was revoked (${e.errorCode}). Please sign in again."
+                    Firebase.auth.signOut()
+                    return@LaunchedEffect
+                }
+                emptyMap()
             } catch (_: Exception) {
+                // Never sign out on transient/offline errors — preserve persistent session.
                 emptyMap()
             }
             customTokenEmail = if (!user.email.isNullOrBlank()) {
@@ -155,23 +171,9 @@ fun AppNavigation() {
         }
     }
 
-    LaunchedEffect(Unit) {
-        if (firebaseUser == null && !isGuestMode) {
-            attemptAutoSignIn(
-                context = context,
-                credentialManager = credentialManager,
-                onAuthSuccess = {
-                    firebaseUser = Firebase.auth.currentUser
-                    isGuestMode = false
-                },
-                onUnauthenticated = {},
-                scope = scope
-            )
-        }
-    }
-
     val sessionMode: SessionMode = remember(
         firebaseUser,
+        authStateInitialized,
         customTokenEmail,
         isAdminSession,
         adminDisplayName,
@@ -187,6 +189,7 @@ fun AppNavigation() {
                 adminName = adminDisplayName,
                 authMethod = sessionAuthMethod
             )
+            !authStateInitialized -> SessionMode.Loading
             isGuestMode -> SessionMode.Guest
             else -> SessionMode.Unauthenticated
         }
@@ -197,7 +200,20 @@ fun AppNavigation() {
         CinematicStudioBackground(modifier = Modifier.fillMaxSize())
 
         when (sessionMode) {
-            SessionMode.Unauthenticated, SessionMode.Loading -> {
+            SessionMode.Loading -> {
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    CircularProgressIndicator(
+                        color = AccentViolet,
+                        modifier = Modifier.size(32.dp),
+                        strokeWidth = 3.dp
+                    )
+                }
+            }
+
+            SessionMode.Unauthenticated -> {
                 when {
                     showPhoneLogin -> {
                         PhoneOtpLoginScreen(
@@ -224,7 +240,9 @@ fun AppNavigation() {
 
                     else -> {
                         LoginScreen(
+                            initialError = sessionErrorNotice,
                             onGoogleAuthSuccess = {
+                                sessionErrorNotice = null
                                 firebaseUser = Firebase.auth.currentUser
                                 isGuestMode = false
                                 authRefreshTick += 1
@@ -239,6 +257,7 @@ fun AppNavigation() {
                                 isGuestMode = true
                             },
                             onAdminAuthSuccess = {
+                                sessionErrorNotice = null
                                 firebaseUser = Firebase.auth.currentUser
                                 isGuestMode = false
                                 authRefreshTick += 1
@@ -270,8 +289,10 @@ fun AppNavigation() {
                                 context = context,
                                 credentialManager = credentialManager,
                                 onAuthSuccess = {
+                                    sessionErrorNotice = null
                                     firebaseUser = Firebase.auth.currentUser
                                     isGuestMode = false
+                                    authRefreshTick += 1
                                     onSuccess()
                                 },
                                 onAuthError = onError,
@@ -340,6 +361,7 @@ private fun MainStudioScaffold(
         }
     }
 
+    val snackScope = rememberCoroutineScope()
     if (guestPrompt.visible) {
         GuestSignInPromptDialog(
             featureName = guestPrompt.featureName,
@@ -347,7 +369,11 @@ private fun MainStudioScaffold(
             onSignInWithGoogle = {
                 onSignInFromGuest(
                     { viewModel.dismissGuestPrompt() },
-                    { /* error or cancelled handled gracefully */ }
+                    { msg ->
+                        if (msg.isNotBlank()) {
+                            snackScope.launch { snackbarHostState.showSnackbar(msg) }
+                        }
+                    }
                 )
             }
         )
@@ -482,7 +508,11 @@ private fun MainStudioScaffold(
                         onSelectEngine = viewModel::selectEngine,
                         onLinkPhoneClick = { navController.navigate(LinkPhoneRoute) },
                         onSignInClick = {
-                            onSignInFromGuest({}, {})
+                            onSignInFromGuest({}, { msg ->
+                                if (msg.isNotBlank()) {
+                                    snackScope.launch { snackbarHostState.showSnackbar(msg) }
+                                }
+                            })
                         },
                         onSignOutClick = onSignOut
                     )

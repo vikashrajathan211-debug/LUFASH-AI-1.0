@@ -47,7 +47,8 @@ data class EngineInfo(
     val supportedResolutions: List<VideoResolution> = listOf(
         VideoResolution.RES_720P,
         VideoResolution.RES_1080P
-    )
+    ),
+    val maxReferenceImages: Int = LufashPrivateVideoEngine.MAX_REFERENCE_IMAGES
 )
 
 interface VideoGenerationEngine {
@@ -57,7 +58,9 @@ interface VideoGenerationEngine {
         context: Context,
         request: VideoGenerationRequest,
         onOperationStarted: suspend (operationName: String) -> Unit,
-        onProgress: suspend (progress: Int, statusMessage: String) -> Unit
+        onProgress: suspend (progress: Int, statusMessage: String) -> Unit,
+        onEstimatedSecondsChanged: suspend (estimatedSeconds: Int?) -> Unit = {},
+        onReferenceStatusChanged: suspend (refId: String, status: com.example.data.model.ReferenceUploadStatus, error: String?) -> Unit = { _, _, _ -> }
     ): EngineGenerationResult
 }
 
@@ -83,14 +86,17 @@ class LufashPrivateVideoEngine(
             displayName = "Lufash 1.0",
             description = "Connects to your Lufash 1.0 private video generation backend",
             isConfigured = api.isBackendConfigured,
-            supportedResolutions = listOf(VideoResolution.RES_720P, VideoResolution.RES_1080P)
+            supportedResolutions = listOf(VideoResolution.RES_720P, VideoResolution.RES_1080P),
+            maxReferenceImages = MAX_REFERENCE_IMAGES
         )
 
     override suspend fun generateVideo(
         context: Context,
         request: VideoGenerationRequest,
         onOperationStarted: suspend (operationName: String) -> Unit,
-        onProgress: suspend (progress: Int, statusMessage: String) -> Unit
+        onProgress: suspend (progress: Int, statusMessage: String) -> Unit,
+        onEstimatedSecondsChanged: suspend (estimatedSeconds: Int?) -> Unit,
+        onReferenceStatusChanged: suspend (refId: String, status: com.example.data.model.ReferenceUploadStatus, error: String?) -> Unit
     ): EngineGenerationResult {
         if (!api.isBackendConfigured) {
             return EngineGenerationResult.ConfigurationRequired(
@@ -101,6 +107,12 @@ class LufashPrivateVideoEngine(
         }
 
         return try {
+            if (request.referenceImages.size > info.maxReferenceImages) {
+                return EngineGenerationResult.Failure(
+                    "${info.displayName} supports up to ${info.maxReferenceImages} reference image(s). Remove extra images before generating."
+                )
+            }
+
             val idToken = Firebase.auth.currentUser?.getIdToken(false)?.await()?.token
                 ?: return EngineGenerationResult.Failure("Authenticated account required for Lufash 1.0 backend.")
 
@@ -123,15 +135,32 @@ class LufashPrivateVideoEngine(
                     category = "last_frame"
                 )
             }
-            val referenceUploads = request.referenceImages.map { ref ->
-                val uploadId = fileUploadManager.validateAndUploadImage(
-                    context = context,
-                    baseUrl = backendUrl,
-                    idToken = idToken,
-                    uriString = ref.uriString,
-                    category = "reference"
-                )
-                uploadId to ref.role.name
+            val referenceUploads = mutableListOf<Pair<String, String>>()
+            var totalRefBytes = 0
+            for (ref in request.referenceImages) {
+                onReferenceStatusChanged(ref.id, com.example.data.model.ReferenceUploadStatus.UPLOADING, null)
+                try {
+                    val prepared = fileUploadManager.prepareValidatedUpload(
+                        context = context,
+                        uriString = ref.uriString,
+                        category = "reference"
+                    )
+                    totalRefBytes += prepared.byteLength
+                    if (totalRefBytes > FileUploadManager.MAX_TOTAL_UPLOAD_BYTES) {
+                        val limitMsg = "Total reference upload size exceeds 25 MB limit."
+                        onReferenceStatusChanged(ref.id, com.example.data.model.ReferenceUploadStatus.FAILED, limitMsg)
+                        return EngineGenerationResult.Failure(limitMsg)
+                    }
+                    val uploadId = api.uploadImage(backendUrl, idToken, prepared)
+                    referenceUploads.add(uploadId to ref.role.name)
+                    onReferenceStatusChanged(ref.id, com.example.data.model.ReferenceUploadStatus.UPLOADED, null)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    val errMsg = e.localizedMessage ?: "Failed to upload reference image."
+                    onReferenceStatusChanged(ref.id, com.example.data.model.ReferenceUploadStatus.FAILED, errMsg)
+                    return EngineGenerationResult.Failure("Reference image upload failed: $errMsg")
+                }
             }
 
             onProgress(18, "Submitting structured request to Lufash 1.0...")
@@ -143,6 +172,7 @@ class LufashPrivateVideoEngine(
             )
             val createdJob = api.submitGeneration(backendUrl, idToken, structuredPayload)
             onOperationStarted(createdJob.jobId)
+            onEstimatedSecondsChanged(createdJob.estimatedRemainingSeconds)
 
             var completedSnapshot = createdJob
             if (createdJob.status != JobStatus.COMPLETED) {
@@ -150,16 +180,19 @@ class LufashPrivateVideoEngine(
                     currentCoroutineContext().ensureActive()
                     delay(5_000L)
                     val snapshot = api.getJobStatus(backendUrl, idToken, createdJob.jobId)
+                    onEstimatedSecondsChanged(snapshot.estimatedRemainingSeconds)
                     val pct = statusManager.progressForStatus(snapshot.status, attempt)
                     onProgress(pct, "Lufash 1.0 status: ${snapshot.status.displayLabel}")
 
                     if (snapshot.status == JobStatus.FAILED) {
+                        onEstimatedSecondsChanged(null)
                         return EngineGenerationResult.Failure(
                             message = snapshot.errorMessage ?: "Lufash 1.0 generation failed.",
                             operationName = createdJob.jobId
                         )
                     }
                     if (snapshot.status == JobStatus.COMPLETED) {
+                        onEstimatedSecondsChanged(0)
                         completedSnapshot = snapshot
                         break
                     }
@@ -198,6 +231,7 @@ class LufashPrivateVideoEngine(
 
     companion object {
         const val ENGINE_ID = "lufash_1_0"
+        const val MAX_REFERENCE_IMAGES = 5
         private const val TAG = "LufashPrivateEngine"
     }
 }
