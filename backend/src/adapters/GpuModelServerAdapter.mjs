@@ -97,9 +97,17 @@ export class GpuModelServerAdapter {
       data.estimated_seconds ??
       null;
     const etaNum = rawEta !== null && rawEta !== undefined && rawEta !== "" ? Number(rawEta) : NaN;
+    const rawProgress = data.progressPercent ?? data.progress ?? null;
+    const progressNum =
+      rawProgress !== null && rawProgress !== undefined && rawProgress !== "" ? Number(rawProgress) : NaN;
     return {
       remoteJobId: String(data.remoteJobId),
       status: String(data.status || "PROCESSING"),
+      stage: typeof data.stage === "string" && data.stage.trim() ? data.stage.trim().toUpperCase() : null,
+      progressPercent:
+        Number.isFinite(progressNum) && progressNum >= 0 && progressNum <= 100
+          ? Math.round(progressNum)
+          : null,
       estimatedRemainingSeconds:
         Number.isFinite(etaNum) && etaNum >= 0 ? Math.round(etaNum) : null,
     };

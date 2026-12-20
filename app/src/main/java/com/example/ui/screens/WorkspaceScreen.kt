@@ -130,7 +130,9 @@ fun WorkspaceScreen(
     onNavigateToPreview: () -> Unit,
     onOpenCreations: () -> Unit,
     onOpenSettings: () -> Unit,
-    onOpenProfile: () -> Unit
+    onOpenProfile: () -> Unit,
+    showGenerationOverlay: Boolean = false,
+    onOpenLocalModels: () -> Unit = {}
 ) {
     val context = LocalContext.current
     var replacingRefId by remember { mutableStateOf<String?>(null) }
@@ -178,11 +180,17 @@ fun WorkspaceScreen(
         replacingRefId = null
     }
 
-    // Minimal full-screen cinematic video loading timer while generating
-    if (generationState is GenerationUiState.Generating) {
+    // Full-screen cinematic liquid-glass live generation timeline while actively watching
+    if (generationState is GenerationUiState.Generating && showGenerationOverlay) {
         CinematicVideoLoadingScreen(
             estimatedRemainingSeconds = generationState.estimatedRemainingSeconds,
-            onBackCancel = viewModel::cancelActiveGeneration
+            jobId = generationState.operationName.ifBlank { generationState.jobId },
+            thumbnailUri = generationState.thumbnailUri,
+            stage = generationState.stage,
+            progressPercent = generationState.progressPercent,
+            statusMessage = generationState.statusMessage,
+            onContinueInBackground = viewModel::continueInBackground,
+            onBackCancel = { viewModel.cancelActiveGeneration(context) }
         )
         return
     }
@@ -209,6 +217,13 @@ fun WorkspaceScreen(
                 .padding(horizontal = 18.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
+            if (generationState is GenerationUiState.Generating && !showGenerationOverlay) {
+                BackgroundRenderBanner(
+                    state = generationState,
+                    onOpenTimeline = viewModel::reopenGenerationTimeline
+                )
+            }
+
             // Mode-specific Frame / Reference Uploads
             if (workspace.mode.supportsFirstFrame || workspace.mode.supportsLastFrame) {
                 GlassEntrance {
@@ -368,12 +383,13 @@ fun WorkspaceScreen(
                             }
                         }
 
-                        // 4. Select Model Dropdown (Lufash 1.0 only, no subtitle)
+                        // 4. Select Model Dropdown
                         SelectModelDropdown(
                             engines = workspace.availableEngines,
                             selectedEngineId = workspace.selectedEngineId,
                             selectedEngineName = workspace.selectedEngineDisplayName,
-                            onSelectEngine = viewModel::selectEngine
+                            onSelectEngine = viewModel::selectEngine,
+                            isOnDevice = workspace.isSelectedEngineOnDevice
                         )
                     }
                 }
@@ -460,19 +476,15 @@ fun WorkspaceScreen(
             // Liquid-Glass Real Generation State Card (only when active/completed/error)
             GenerationStatusBanner(
                 generationState = generationState,
-                onCancel = viewModel::cancelActiveGeneration,
-                onOpenPreview = onNavigateToPreview
+                onCancel = { viewModel.cancelActiveGeneration(context) },
+                onRetry = { viewModel.retryLastGeneration(context, onNavigateToPreview) },
+                onOpenPreview = onNavigateToPreview,
+                onOpenLocalModels = onOpenLocalModels
             )
 
-            // 6. Generate Video 3D Liquid Glass Button
+            // 6. Generate Video 3D Liquid Glass Button (available to both Guest & Registered Users)
             GlassGradientButton(
-                onClick = {
-                    if (viewModel.isGuest) {
-                        viewModel.generateVideo(context, onNavigateToPreview)
-                    } else {
-                        requestNotificationAndGenerate()
-                    }
-                },
+                onClick = requestNotificationAndGenerate,
                 enabled = generationState !is GenerationUiState.Generating,
                 shape = RoundedCornerShape(18.dp),
                 height = 56.dp,
@@ -482,14 +494,14 @@ fun WorkspaceScreen(
                     .testTag("generate_video_button")
             ) {
                 Icon(
-                    imageVector = if (viewModel.isGuest) Icons.Filled.Lock else Icons.Filled.MovieCreation,
+                    imageVector = Icons.Filled.MovieCreation,
                     contentDescription = null,
                     tint = TextOnGradient,
                     modifier = Modifier.size(20.dp)
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = if (viewModel.isGuest) "Generate Video (Sign In Required)" else "Generate Video",
+                    text = if (generationState is GenerationUiState.Generating) "Generating..." else "Generate Video",
                     color = TextOnGradient,
                     style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
                 )
@@ -511,18 +523,39 @@ private fun SelectModelDropdown(
     engines: List<EngineInfo>,
     selectedEngineId: String,
     selectedEngineName: String,
-    onSelectEngine: (String) -> Unit
+    onSelectEngine: (String) -> Unit,
+    isOnDevice: Boolean = false
 ) {
     var expanded by remember { mutableStateOf(false) }
     var triggerWidthPx by remember { mutableStateOf(0) }
     val density = LocalDensity.current
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(
-            text = "Select Model",
-            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-            color = TextPrimary
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "Select Model",
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = TextPrimary
+            )
+            if (isOnDevice) {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = StatusSuccessContainer.copy(alpha = 0.85f),
+                    border = BorderStroke(1.dp, StatusSuccess.copy(alpha = 0.28f))
+                ) {
+                    Text(
+                        text = "On-Device · Offline",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        color = StatusSuccess,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
+            }
+        }
 
         Box(modifier = Modifier.fillMaxWidth()) {
             Surface(
@@ -668,7 +701,7 @@ private fun StudioTopBar(
                                     is SessionMode.Authenticated -> sessionMode.displayName
                                         .substringBefore(" ")
                                         .ifBlank { sessionMode.phoneNumber.ifBlank { "Signed In" } }
-                                    SessionMode.Guest -> "Guest"
+                                    is SessionMode.Guest -> "Guest"
                                     else -> "Studio"
                                 },
                                 style = MaterialTheme.typography.labelSmall,
@@ -1157,10 +1190,92 @@ private fun StudioOptionPill(
 }
 
 @Composable
+private fun BackgroundRenderBanner(
+    state: GenerationUiState.Generating,
+    onOpenTimeline: () -> Unit
+) {
+    val label = when (state.stage.uppercase()) {
+        "RENDERING" -> "Rendering"
+        "FINALIZING" -> "Finalizing"
+        "COMPLETED" -> "Completed"
+        "FAILED" -> "Failed"
+        else -> "Processing"
+    }
+    GlassCard(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onOpenTimeline)
+            .testTag("background_render_banner"),
+        shape = RoundedCornerShape(18.dp),
+        borderBrush = GlassBrushes.activeCrystalBorder,
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+        elevation = 10.dp
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "$label · Job ${(state.operationName.ifBlank { state.jobId }).take(14)}",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        color = TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    val isLocalJob = state.operationName.startsWith("local_")
+                    Text(
+                        text = state.progressPercent?.let { "$it% · Tap to view live timeline" }
+                            ?: if (isLocalJob) {
+                                "Running on device · Tap to view live timeline"
+                            } else {
+                                "Running on server · Tap to view live timeline"
+                            },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = AccentViolet
+                    )
+                }
+                Icon(
+                    imageVector = Icons.Filled.MovieCreation,
+                    contentDescription = "Open Timeline",
+                    tint = AccentViolet,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+            val pct = state.progressPercent
+            if (pct != null) {
+                LinearProgressIndicator(
+                    progress = { pct.coerceIn(0, 100) / 100f },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(4.dp)
+                        .clip(CircleShape),
+                    color = AccentViolet,
+                    trackColor = AccentContainer
+                )
+            } else {
+                LinearProgressIndicator(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(4.dp)
+                        .clip(CircleShape),
+                    color = AccentViolet,
+                    trackColor = AccentContainer
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun GenerationStatusBanner(
     generationState: GenerationUiState,
     onCancel: () -> Unit,
-    onOpenPreview: () -> Unit
+    onRetry: () -> Unit,
+    onOpenPreview: () -> Unit,
+    onOpenLocalModels: () -> Unit = {}
 ) {
     when (generationState) {
         GenerationUiState.Idle -> Unit
@@ -1174,11 +1289,11 @@ private fun GenerationStatusBanner(
                     lowerMsg.contains("initializing") -> LiquidRenderPhase.WAITING
                 else -> LiquidRenderPhase.PROCESSING
             }
-            // Never display invented percentages: pass null since backend snapshot reports status only.
+            // Show numeric percentage ONLY when the backend actually supplies it.
             LiquidGenerationCard(
                 phase = phase,
                 statusMessage = generationState.statusMessage,
-                reportedProgress = null,
+                reportedProgress = generationState.progressPercent,
                 onCancel = onCancel
             )
         }
@@ -1193,7 +1308,7 @@ private fun GenerationStatusBanner(
                 ),
                 elevation = 10.dp
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
                         text = generationState.title,
                         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
@@ -1204,6 +1319,25 @@ private fun GenerationStatusBanner(
                         style = MaterialTheme.typography.bodySmall,
                         color = TextSecondary
                     )
+                    OutlinedButton(
+                        onClick = onOpenLocalModels,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, AccentViolet.copy(alpha = 0.45f)),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = GlassPureWhite.copy(alpha = 0.88f),
+                            contentColor = AccentViolet
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("open_local_models_from_banner")
+                    ) {
+                        Text(
+                            text = "Open Local AI Models",
+                            color = AccentViolet,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
                 }
             }
         }
@@ -1211,7 +1345,8 @@ private fun GenerationStatusBanner(
         is GenerationUiState.Error -> {
             LiquidGenerationCard(
                 phase = LiquidRenderPhase.FAILED,
-                statusMessage = generationState.message
+                statusMessage = generationState.message,
+                onRetry = onRetry
             )
         }
 

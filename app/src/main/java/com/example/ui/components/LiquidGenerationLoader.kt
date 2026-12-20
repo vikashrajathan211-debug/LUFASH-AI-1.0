@@ -9,6 +9,7 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -96,6 +97,7 @@ fun LiquidGenerationCard(
     statusMessage: String,
     reportedProgress: Int? = null,
     onCancel: (() -> Unit)? = null,
+    onRetry: (() -> Unit)? = null,
     onOpenPreview: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
@@ -210,6 +212,24 @@ fun LiquidGenerationCard(
                         .testTag("liquid_generation_cancel_button")
                 ) {
                     Text("Cancel", fontWeight = FontWeight.Medium)
+                }
+            }
+
+            if (phase == LiquidRenderPhase.FAILED && onRetry != null) {
+                GlassGradientButton(
+                    onClick = onRetry,
+                    height = 48.dp,
+                    shape = RoundedCornerShape(14.dp),
+                    showEdgeLight = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("liquid_generation_retry_button")
+                ) {
+                    Text(
+                        text = "Retry Generation",
+                        color = TextOnGradient,
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                    )
                 }
             }
 
@@ -601,24 +621,31 @@ internal fun formatEstimatedMmSs(totalSeconds: Int): String {
 }
 
 /**
- * Minimal cinematic full-screen video generation loading overlay.
- *
- * STRICT UI RULE: displays ONLY:
- * 1. LUFASH AI logo at the top
- * 2. One large animated 3D circular liquid-glass timer in the center
- * 3. Estimated remaining time (`MM:SS`) from real backend ETA — OR an animated waiting
- *    indicator + "Estimated time unavailable" when the backend does not report an ETA
- * 4. "Your video is being created..."
- *
- * Never invents fake countdowns, fake progress percentages, stages, or checklists.
+ * Full-screen cinematic liquid-glass live video generation timeline.
+ * Shows ONLY real backend telemetry:
+ * - Job ID, optional reference/first-frame thumbnail
+ * - 4-step status timeline (Processing → Rendering → Finalizing → Completed / Failed)
+ * - Numeric progress percentage ONLY when supplied by the backend
+ * - Reliable ETA (`MM:SS`) ONLY when supplied by the backend
+ * - Continue in Background & Cancel (or Retry on Failed)
  */
 @Composable
 fun CinematicVideoLoadingScreen(
     estimatedRemainingSeconds: Int?,
     onBackCancel: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    jobId: String = "",
+    thumbnailUri: String? = null,
+    stage: String = "PROCESSING",
+    progressPercent: Int? = null,
+    statusMessage: String = "",
+    errorMessage: String? = null,
+    onContinueInBackground: (() -> Unit)? = null,
+    onRetry: (() -> Unit)? = null
 ) {
-    androidx.activity.compose.BackHandler(onBack = onBackCancel)
+    androidx.activity.compose.BackHandler(
+        onBack = onContinueInBackground ?: onBackCancel
+    )
 
     val context = LocalContext.current
     val reducedMotion = remember(context) { isLowPerformanceOrReducedMotion(context) }
@@ -815,13 +842,14 @@ fun CinematicVideoLoadingScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceBetween
         ) {
-            // 1. LUFASH AI Logo at the top
-            Box(
-                modifier = Modifier.padding(top = 12.dp),
-                contentAlignment = Alignment.Center
+            // 1. Top Header: LUFASH AI Logo + Job ID + Optional Video Thumbnail
+            Column(
+                modifier = Modifier.padding(top = 8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Surface(
-                    modifier = Modifier.size(72.dp),
+                    modifier = Modifier.size(60.dp),
                     shape = CircleShape,
                     color = crystalWhite.copy(alpha = 0.08f),
                     border = BorderStroke(
@@ -840,18 +868,56 @@ fun CinematicVideoLoadingScreen(
                         contentDescription = "Lufash AI",
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(6.dp)
+                            .padding(5.dp)
                             .clip(CircleShape),
                         contentScale = androidx.compose.ui.layout.ContentScale.Fit
                     )
+                }
+
+                if (jobId.isNotBlank()) {
+                    Surface(
+                        shape = CircleShape,
+                        color = crystalWhite.copy(alpha = 0.10f),
+                        border = BorderStroke(1.dp, crystalWhite.copy(alpha = 0.22f)),
+                        modifier = Modifier.testTag("timeline_job_id_badge")
+                    ) {
+                        Text(
+                            text = "JOB · ${jobId.take(16)}",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = Color(0xFFD6E2FF),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                        )
+                    }
+                }
+
+                if (!thumbnailUri.isNullOrBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = crystalWhite.copy(alpha = 0.08f),
+                        border = BorderStroke(1.dp, crystalWhite.copy(alpha = 0.28f)),
+                        modifier = Modifier
+                            .size(width = 112.dp, height = 64.dp)
+                            .testTag("timeline_video_thumbnail")
+                    ) {
+                        coil.compose.AsyncImage(
+                            model = thumbnailUri,
+                            contentDescription = "Video reference thumbnail",
+                            modifier = Modifier.fillMaxSize(),
+                            contentScale = androidx.compose.ui.layout.ContentScale.Crop
+                        )
+                    }
                 }
             }
 
             // 2. Large Animated 3D Circular Liquid-Glass Timer in the center
             val etaSeconds = displayedSecondsState.value
+            val normalizedStage = stage.uppercase()
+            val isFailed = normalizedStage == "FAILED"
+            val validPercent = progressPercent?.coerceIn(0, 100)
+
             Box(
                 modifier = Modifier
-                    .size(286.dp)
+                    .size(248.dp)
                     .testTag("cinematic_timer_circle"),
                 contentAlignment = Alignment.Center
             ) {
@@ -866,7 +932,7 @@ fun CinematicVideoLoadingScreen(
                     drawCircle(
                         brush = Brush.radialGradient(
                             colors = listOf(
-                                liquidCyan.copy(alpha = 0.24f),
+                                (if (isFailed) StatusError else liquidCyan).copy(alpha = 0.24f),
                                 liquidPurple.copy(alpha = 0.16f),
                                 Color.Transparent
                             ),
@@ -897,7 +963,7 @@ fun CinematicVideoLoadingScreen(
                         brush = Brush.linearGradient(
                             colors = listOf(
                                 crystalWhite.copy(alpha = 0.85f),
-                                liquidCyan.copy(alpha = 0.65f),
+                                (if (isFailed) StatusError else liquidCyan).copy(alpha = 0.65f),
                                 liquidPurple.copy(alpha = 0.65f),
                                 crystalWhite.copy(alpha = 0.35f)
                             )
@@ -907,31 +973,47 @@ fun CinematicVideoLoadingScreen(
                         style = Stroke(width = 2.6.dp.toPx())
                     )
 
-                    // Rotating luminous liquid ring
-                    rotate(ringRotation, pivot = Offset(cx, cy)) {
+                    // Real progress arc ONLY when backend reports progressPercent; otherwise indeterminate spin
+                    if (validPercent != null && !isFailed) {
+                        val sweep = (validPercent / 100f) * 360f
                         drawArc(
                             brush = Brush.sweepGradient(
-                                colors = listOf(
-                                    Color.Transparent,
-                                    liquidCyan,
-                                    liquidBlue,
-                                    liquidPurple,
-                                    crystalWhite.copy(alpha = 0.92f),
-                                    Color.Transparent
-                                ),
+                                colors = listOf(liquidBlue, liquidCyan, liquidPurple, liquidBlue),
                                 center = Offset(cx, cy)
                             ),
-                            startAngle = 0f,
-                            sweepAngle = if (etaSeconds != null) 300f else 220f,
+                            startAngle = -90f,
+                            sweepAngle = sweep,
                             useCenter = false,
                             topLeft = Offset(cx - ringR, cy - ringR),
                             size = Size(ringR * 2f, ringR * 2f),
                             style = Stroke(width = 7.dp.toPx(), cap = StrokeCap.Round)
                         )
+                    } else if (!isFailed) {
+                        rotate(ringRotation, pivot = Offset(cx, cy)) {
+                            drawArc(
+                                brush = Brush.sweepGradient(
+                                    colors = listOf(
+                                        Color.Transparent,
+                                        liquidCyan,
+                                        liquidBlue,
+                                        liquidPurple,
+                                        crystalWhite.copy(alpha = 0.92f),
+                                        Color.Transparent
+                                    ),
+                                    center = Offset(cx, cy)
+                                ),
+                                startAngle = 0f,
+                                sweepAngle = if (etaSeconds != null) 300f else 220f,
+                                useCenter = false,
+                                topLeft = Offset(cx - ringR, cy - ringR),
+                                size = Size(ringR * 2f, ringR * 2f),
+                                style = Stroke(width = 7.dp.toPx(), cap = StrokeCap.Round)
+                            )
+                        }
                     }
 
                     // Counter-rotating fine glass caustic filament
-                    if (!reducedMotion) {
+                    if (!reducedMotion && !isFailed) {
                         val threadR = ringR * 0.90f
                         rotate(counterRotation, pivot = Offset(cx, cy)) {
                             drawArc(
@@ -998,60 +1080,231 @@ fun CinematicVideoLoadingScreen(
                     )
                 }
 
-                // 3 & 4. Strictly minimal text inside the circular timer
                 Column(
-                    modifier = Modifier.padding(horizontal = 36.dp),
+                    modifier = Modifier.padding(horizontal = 28.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    if (etaSeconds != null) {
+                    if (isFailed) {
+                        Icon(
+                            imageVector = Icons.Filled.ErrorOutline,
+                            contentDescription = "Failed",
+                            tint = StatusError,
+                            modifier = Modifier.size(34.dp)
+                        )
+                        Text(
+                            text = "Generation Failed",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                            color = crystalWhite,
+                            textAlign = TextAlign.Center
+                        )
+                    } else if (validPercent != null) {
+                        Text(
+                            text = "$validPercent%",
+                            style = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.Bold),
+                            color = crystalWhite,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.testTag("cinematic_timer_percent")
+                        )
+                    } else if (etaSeconds != null) {
                         Text(
                             text = "Estimated Time",
-                            style = MaterialTheme.typography.labelLarge.copy(
-                                fontWeight = FontWeight.Medium
-                            ),
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
                             color = Color(0xFFBFD4FF),
                             textAlign = TextAlign.Center
                         )
                         Text(
                             text = formatEstimatedMmSs(etaSeconds),
-                            style = MaterialTheme.typography.displayMedium.copy(
-                                fontWeight = FontWeight.Bold
-                            ),
+                            style = MaterialTheme.typography.headlineLarge.copy(fontWeight = FontWeight.Bold),
                             color = crystalWhite,
                             textAlign = TextAlign.Center,
                             modifier = Modifier.testTag("cinematic_timer_countdown")
                         )
                     } else {
                         androidx.compose.material3.CircularProgressIndicator(
-                            modifier = Modifier.size(30.dp),
+                            modifier = Modifier.size(28.dp),
                             color = liquidCyan,
                             trackColor = crystalWhite.copy(alpha = 0.14f),
                             strokeWidth = 3.dp
                         )
-                        Spacer(modifier = Modifier.height(2.dp))
                         Text(
                             text = "Estimated time unavailable",
-                            style = MaterialTheme.typography.titleSmall.copy(
-                                fontWeight = FontWeight.SemiBold
-                            ),
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                             color = crystalWhite,
                             textAlign = TextAlign.Center,
                             modifier = Modifier.testTag("cinematic_timer_unavailable")
                         )
                     }
 
+                    if (!isFailed && validPercent != null && etaSeconds != null) {
+                        Text(
+                            text = "ETA ${formatEstimatedMmSs(etaSeconds)}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color(0xFFBFD4FF)
+                        )
+                    }
+
                     Text(
-                        text = "Your video is being created...",
+                        text = when (normalizedStage) {
+                            "CHECKING_RESOURCES" -> "Checking device resources..."
+                            "LOADING_FRAMES" -> "Loading & preparing frames..."
+                            "RENDERING", "ENCODING_MP4" -> "Rendering frames..."
+                            "FINALIZING" -> "Finalizing MP4 video..."
+                            "COMPLETED" -> "Completed!"
+                            "FAILED" -> errorMessage?.take(72) ?: "Check device resources & retry."
+                            else -> "Your video is being created..."
+                        },
                         style = MaterialTheme.typography.bodySmall,
-                        color = Color(0xFFD6E2FF).copy(alpha = 0.88f),
+                        color = Color(0xFFD6E2FF).copy(alpha = 0.90f),
                         textAlign = TextAlign.Center
                     )
                 }
             }
 
-            // Symmetric spacer to keep the 3D circular timer optically centered
-            Spacer(modifier = Modifier.height(48.dp))
+            // 3. Live 4-Step Timeline + Actions
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("live_generation_timeline"),
+                    shape = RoundedCornerShape(18.dp),
+                    color = crystalWhite.copy(alpha = 0.08f),
+                    border = BorderStroke(1.dp, crystalWhite.copy(alpha = 0.18f))
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        val steps = listOf(
+                            "PROCESSING" to "Processing",
+                            "RENDERING" to "Rendering",
+                            "FINALIZING" to "Finalizing",
+                            "COMPLETED" to "Completed"
+                        )
+                        val activeIndex = when (normalizedStage) {
+                            "COMPLETED" -> 3
+                            "FINALIZING" -> 2
+                            "RENDERING", "ENCODING_MP4" -> 1
+                            "FAILED" -> 1
+                            else -> 0
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            steps.forEachIndexed { idx, (_, label) ->
+                                val isDone = idx < activeIndex || normalizedStage == "COMPLETED"
+                                val isCurrent = idx == activeIndex && !isFailed && normalizedStage != "COMPLETED"
+                                val isFailedDot = isFailed && idx == activeIndex
+                                val dotColor = when {
+                                    isFailedDot -> StatusError
+                                    isDone -> StatusSuccess
+                                    isCurrent -> liquidCyan
+                                    else -> crystalWhite.copy(alpha = 0.30f)
+                                }
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(if (isCurrent || isFailedDot) 12.dp else 9.dp)
+                                            .clip(CircleShape)
+                                            .background(dotColor)
+                                    )
+                                    Text(
+                                        text = if (isFailedDot) "Failed" else label,
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontWeight = if (isCurrent || isDone || isFailedDot) FontWeight.Bold else FontWeight.Normal
+                                        ),
+                                        color = if (isCurrent || isDone || isFailedDot) crystalWhite else Color(0xFFA8B9E0),
+                                        textAlign = TextAlign.Center
+                                    )
+                                }
+                            }
+                        }
+
+                        if (statusMessage.isNotBlank()) {
+                            Text(
+                                text = statusMessage,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color(0xFFD6E2FF).copy(alpha = 0.84f),
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+
+                        val isLocalJob = jobId.startsWith("local_")
+                        Text(
+                            text = if (isLocalJob) {
+                                "Generation runs locally on your device. You can continue in background and we'll notify you when it finishes."
+                            } else {
+                                "Generation runs on the server. You can continue in background and we'll notify you when it finishes."
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color(0xFF9DB4E0),
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    if (isFailed && onRetry != null) {
+                        GlassGradientButton(
+                            onClick = onRetry,
+                            height = 48.dp,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("timeline_retry_button")
+                        ) {
+                            Text("Retry", color = TextOnGradient, fontWeight = FontWeight.Bold)
+                        }
+                    } else if (onContinueInBackground != null) {
+                        OutlinedButton(
+                            onClick = onContinueInBackground,
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, crystalWhite.copy(alpha = 0.35f)),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                containerColor = crystalWhite.copy(alpha = 0.12f),
+                                contentColor = crystalWhite
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("timeline_background_button")
+                        ) {
+                            Text("Background", fontWeight = FontWeight.SemiBold, maxLines = 1)
+                        }
+                    }
+
+                    OutlinedButton(
+                        onClick = onBackCancel,
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, StatusError.copy(alpha = 0.45f)),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = StatusError.copy(alpha = 0.16f),
+                            contentColor = crystalWhite
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("timeline_cancel_button")
+                    ) {
+                        Text("Cancel", fontWeight = FontWeight.SemiBold, maxLines = 1)
+                    }
+                }
+            }
         }
     }
 }

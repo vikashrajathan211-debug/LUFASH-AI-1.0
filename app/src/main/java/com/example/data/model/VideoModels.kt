@@ -98,6 +98,7 @@ enum class VideoAspectRatio(val label: String, val ratioFloat: Float) {
 }
 
 enum class VideoResolution(val label: String, val subtitle: String) {
+    RES_480P("480p", "Eco Local"),
     RES_720P("720p", "Fast HD"),
     RES_1080P("1080p", "Full HD Master");
 
@@ -199,13 +200,14 @@ data class VideoGenerationRequest(
     val engineId: String,
     val cinemaMode: Boolean = false,
     val lensMm: String? = null,
-    val characterLock: Boolean = mode == GenerationMode.CHARACTER_REFERENCE
+    val characterLock: Boolean = mode == GenerationMode.CHARACTER_REFERENCE,
+    val ownerId: String = ""
 )
 
 sealed interface SessionMode {
     data object Loading : SessionMode
     data object Unauthenticated : SessionMode
-    data object Guest : SessionMode
+    data class Guest(val guestId: String = "") : SessionMode
     data class Authenticated(
         val uid: String,
         val displayName: String,

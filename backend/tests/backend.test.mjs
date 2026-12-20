@@ -1081,3 +1081,219 @@ test("Reference uploads allow up to 5 images in order, reject > 5, and pass thro
   assert.equal(health.json.model.maxReferenceImages, 5);
 });
 
+test("Guest session creates signed token, generates real video with stage/progress, isolates other guests, retries FAILED jobs, and links cleanly to registered user", async () => {
+  const fakeMp4 = Buffer.concat([Buffer.from("ftypisom"), Buffer.alloc(1600, 0x33)]);
+  let failNextSubmit = true;
+  let gpuSubmitCount = 0;
+
+  const mockFetch = async (url) => {
+    if (url.endsWith("/v1/lufash/generate")) {
+      gpuSubmitCount += 1;
+      if (failNextSubmit) {
+        failNextSubmit = false;
+        return new Response(JSON.stringify({ error: "GPU worker temporarily busy" }), {
+          status: 503,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return new Response(
+        JSON.stringify({
+          remoteJobId: `gpu_guest_${gpuSubmitCount}`,
+          status: "PROCESSING",
+          stage: "RENDERING",
+          progressPercent: 25,
+          estimatedRemainingSeconds: 90,
+        }),
+        { status: 202, headers: { "Content-Type": "application/json" } }
+      );
+    }
+    if (url.endsWith(`/v1/lufash/jobs/gpu_guest_${gpuSubmitCount}`)) {
+      return new Response(
+        JSON.stringify({
+          status: "COMPLETED",
+          stage: "COMPLETED",
+          progressPercent: 100,
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    }
+    if (url.endsWith(`/v1/lufash/jobs/gpu_guest_${gpuSubmitCount}/output`)) {
+      return new Response(fakeMp4, { status: 200 });
+    }
+    return new Response("Not found", { status: 404 });
+  };
+
+  const { handler } = createLufashBackendApp({
+    storageRoot: tempDir,
+    verifyToken: mockVerifyToken,
+    gpuAdapter: new GpuModelServerAdapter({
+      serverUrl: "https://gpu.lufash.internal",
+      apiKey: "server-secret",
+      fetchImpl: mockFetch,
+    }),
+    ownerEmail: "owner@example.com",
+    allowGuestGeneration: true,
+  });
+
+  // 1. Health endpoint advertises guestModeEnabled
+  const health = await invokeHandler(handler, { method: "GET", url: "/api/v1/health" });
+  assert.equal(health.json.guestModeEnabled, true);
+
+  // 2. Create guest session A & B
+  const guestARes = await invokeHandler(handler, {
+    method: "POST",
+    url: "/api/v1/auth/guest/session",
+    body: { guestId: "guest_alpha_12345678" },
+  });
+  assert.equal(guestARes.statusCode, 200);
+  assert.equal(guestARes.json.guestId, "guest_alpha_12345678");
+  assert.match(guestARes.json.token, /^guest_tok\./);
+
+  const guestBRes = await invokeHandler(handler, {
+    method: "POST",
+    url: "/api/v1/auth/guest/session",
+    body: { guestId: "guest_beta_87654321" },
+  });
+  assert.equal(guestBRes.statusCode, 200);
+
+  // 3. Tampered guest token is strictly rejected
+  const tampered = `${guestARes.json.token.slice(0, -4)}zzzz`;
+  const tamperedMe = await invokeHandler(handler, {
+    method: "GET",
+    url: "/api/v1/me",
+    headers: { authorization: `Bearer ${tampered}` },
+  });
+  assert.equal(tamperedMe.statusCode, 401);
+
+  // 4. Guest A can check /me and sees guest role + canGenerate
+  const meGuestA = await invokeHandler(handler, {
+    method: "GET",
+    url: "/api/v1/me",
+    headers: { authorization: `Bearer ${guestARes.json.token}` },
+  });
+  assert.equal(meGuestA.statusCode, 200);
+  assert.equal(meGuestA.json.role, "guest");
+  assert.equal(meGuestA.json.isGuest, true);
+  assert.equal(meGuestA.json.canGenerate, true);
+
+  // 5. Guest A uploads a reference image
+  const upA = await invokeHandler(handler, {
+    method: "POST",
+    url: "/api/v1/uploads",
+    headers: { authorization: `Bearer ${guestARes.json.token}` },
+    body: {
+      category: "first_frame",
+      mimeType: "image/jpeg",
+      base64Data: FAKE_VALID_JPEG,
+      originalName: "guest_frame.jpg",
+    },
+  });
+  assert.equal(upA.statusCode, 201);
+
+  // 6. First generation fails on GPU 503 -> recorded as FAILED (never fake success)
+  const failGen = await invokeHandler(handler, {
+    method: "POST",
+    url: "/api/v1/videos/generate",
+    headers: { authorization: `Bearer ${guestARes.json.token}` },
+    body: {
+      mode: "IMAGE_TO_VIDEO",
+      originalPrompt: "Ocean waves at sunrise",
+      firstFrameUploadId: upA.json.uploadId,
+      model: "lufash_1_0",
+    },
+  });
+  assert.equal(failGen.statusCode, 502);
+
+  const histFail = await invokeHandler(handler, {
+    method: "GET",
+    url: "/api/v1/videos/history",
+    headers: { authorization: `Bearer ${guestARes.json.token}` },
+  });
+  assert.equal(histFail.json.items.length, 1);
+  assert.equal(histFail.json.items[0].status, "FAILED");
+  const guestJobId = histFail.json.items[0].jobId;
+
+  // 7. Guest B cannot view or retry Guest A's job
+  const guestBPeek = await invokeHandler(handler, {
+    method: "GET",
+    url: `/api/v1/videos/jobs/${guestJobId}`,
+    headers: { authorization: `Bearer ${guestBRes.json.token}` },
+  });
+  assert.equal(guestBPeek.statusCode, 403);
+
+  const guestBRetry = await invokeHandler(handler, {
+    method: "POST",
+    url: `/api/v1/videos/jobs/${guestJobId}/retry`,
+    headers: { authorization: `Bearer ${guestBRes.json.token}` },
+  });
+  assert.equal(guestBRetry.statusCode, 403);
+
+  // 8. Guest A retries FAILED job -> new queued job returns real progress/stage -> COMPLETED
+  const retryOk = await invokeHandler(handler, {
+    method: "POST",
+    url: `/api/v1/videos/jobs/${guestJobId}/retry`,
+    headers: { authorization: `Bearer ${guestARes.json.token}` },
+  });
+  assert.equal(retryOk.statusCode, 202);
+  const retriedJobId = retryOk.json.jobId;
+  assert.notEqual(retriedJobId, guestJobId);
+  assert.equal(retryOk.json.stage, "RENDERING");
+  assert.equal(retryOk.json.progressPercent, 25);
+  assert.equal(retryOk.json.estimatedRemainingSeconds, 90);
+
+  const pollComplete = await invokeHandler(handler, {
+    method: "GET",
+    url: `/api/v1/videos/jobs/${retriedJobId}`,
+    headers: { authorization: `Bearer ${guestARes.json.token}` },
+  });
+  assert.equal(pollComplete.statusCode, 200);
+  assert.equal(pollComplete.json.status, "COMPLETED");
+  assert.equal(pollComplete.json.progressPercent, 100);
+
+  // 9. Another guest cannot link Guest A's token to themselves without a Firebase user token
+  const guestLinkReject = await invokeHandler(handler, {
+    method: "POST",
+    url: "/api/v1/auth/guest/link",
+    headers: { authorization: `Bearer ${guestBRes.json.token}` },
+    body: { guestSessionToken: guestARes.json.token },
+  });
+  assert.equal(guestLinkReject.statusCode, 403);
+
+  // 10. Link Guest A to registered Google user Alice -> transfers both jobs, upload & video
+  const linkRes = await invokeHandler(handler, {
+    method: "POST",
+    url: "/api/v1/auth/guest/link",
+    headers: { authorization: "Bearer alice-token" },
+    body: { guestSessionToken: guestARes.json.token },
+  });
+  assert.equal(linkRes.statusCode, 200);
+  assert.equal(linkRes.json.transferredJobs, 2);
+  assert.equal(linkRes.json.transferredUploads, 1);
+
+  const aliceJob = await invokeHandler(handler, {
+    method: "GET",
+    url: `/api/v1/videos/jobs/${retriedJobId}`,
+    headers: { authorization: "Bearer alice-token" },
+  });
+  assert.equal(aliceJob.statusCode, 200);
+  assert.equal(aliceJob.json.status, "COMPLETED");
+
+  const aliceVideo = await invokeHandler(handler, {
+    method: "GET",
+    url: `/api/v1/videos/jobs/${retriedJobId}/video`,
+    headers: { authorization: "Bearer alice-token" },
+  });
+  assert.equal(aliceVideo.statusCode, 200);
+  assert.equal(aliceVideo.rawBuffer.byteLength, fakeMp4.byteLength);
+
+  // 11. Reusing a linked guestId automatically rotates to a brand-new guest ID
+  const rotated = await invokeHandler(handler, {
+    method: "POST",
+    url: "/api/v1/auth/guest/session",
+    body: { guestId: "guest_alpha_12345678" },
+  });
+  assert.equal(rotated.statusCode, 200);
+  assert.notEqual(rotated.json.guestId, "guest_alpha_12345678");
+});
+
+

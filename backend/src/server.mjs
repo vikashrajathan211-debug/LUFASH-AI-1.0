@@ -8,6 +8,7 @@ import { EmailOtpAuthManager } from "./managers/EmailOtpAuthManager.mjs";
 import { FileUploadManager } from "./managers/FileUploadManager.mjs";
 import { GenerationRequestManager } from "./managers/GenerationRequestManager.mjs";
 import { GenerationStatusManager } from "./managers/GenerationStatusManager.mjs";
+import { GuestSessionManager } from "./managers/GuestSessionManager.mjs";
 import { InMemoryJobStore, JobQueueManager } from "./managers/JobQueueManager.mjs";
 import { VideoOutputManager } from "./managers/VideoOutputManager.mjs";
 import {
@@ -26,9 +27,14 @@ export function createLufashBackendApp({
   ownerPhone = process.env.OWNER_PHONE || "",
   ownerEmail = process.env.OWNER_EMAIL || "",
   adminPinManager = new AdminPinAuthManager({ adminPin, adminName, ownerPhone, ownerEmail }),
+  guestSessionManager = new GuestSessionManager(),
+  allowGuestGeneration = String(process.env.ALLOW_GUEST_GENERATION || "true").toLowerCase() !== "false",
 } = {}) {
   const rateLimiter = new SlidingWindowRateLimiter({
     maxRequests: Number(process.env.RATE_LIMIT_MAX_PER_MIN || 20),
+  });
+  const guestRateLimiter = new SlidingWindowRateLimiter({
+    maxRequests: Number(process.env.GUEST_RATE_LIMIT_MAX_PER_MIN || 12),
   });
   const authRateLimiter = new SlidingWindowRateLimiter({
     maxRequests: Number(process.env.AUTH_RATE_LIMIT_MAX_PER_MIN || 15),
@@ -48,9 +54,12 @@ export function createLufashBackendApp({
   const handler = createVideoGenerationHandler({
     verifyToken,
     rateLimiter,
+    guestRateLimiter,
     authRateLimiter,
     emailOtpManager,
     adminPinManager,
+    guestSessionManager,
+    allowGuestGeneration,
     requestManager,
     fileUploadManager,
     jobQueueManager,
@@ -68,6 +77,7 @@ export function createLufashBackendApp({
     videoOutputManager,
     emailOtpManager,
     adminPinManager,
+    guestSessionManager,
   };
 }
 

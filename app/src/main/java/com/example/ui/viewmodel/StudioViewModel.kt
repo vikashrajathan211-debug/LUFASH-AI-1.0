@@ -14,7 +14,11 @@ import com.example.data.ai.HybridBrainOrchestrator
 import com.example.data.ai.LufashPrivateVideoEngine
 import com.example.data.ai.PromptDirectorRepository
 import com.example.data.ai.VideoEngineRegistry
+import com.example.data.auth.GuestSessionManager
 import com.example.data.backend.JobQueueManager
+import com.example.data.backend.VideoGenerationApi
+import com.example.data.local.LocalRenderService
+import com.example.data.local.LufashOnDeviceVideoEngine
 import com.example.data.model.CinemaCameraGear
 import com.example.data.model.CinemaGearCatalog
 import com.example.data.model.CinemaLens
@@ -32,10 +36,16 @@ import com.example.data.model.VideoQuality
 import com.example.data.model.VideoResolution
 import com.example.data.notifications.RenderNotificationHelper
 import com.example.data.repository.CreationsRepository
+import com.example.data.repository.GuestProjectStore
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -46,6 +56,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
 import java.io.File
 import java.util.UUID
 
@@ -61,7 +72,7 @@ data class StudioWorkspaceState(
     val aspectRatio: VideoAspectRatio = VideoAspectRatio.RATIO_16_9,
     val resolution: VideoResolution = VideoResolution.RES_720P,
     val quality: VideoQuality = VideoQuality.CINEMATIC,
-    val selectedEngineId: String = LufashPrivateVideoEngine.ENGINE_ID,
+    val selectedEngineId: String = LufashOnDeviceVideoEngine.ENGINE_ID,
     val availableEngines: List<EngineInfo> = emptyList(),
     val cinemaMode: Boolean = false,
     val cinemaLens: CinemaLens = CinemaLens.MM_35,
@@ -86,13 +97,16 @@ data class StudioWorkspaceState(
         get() = currentDraft.referenceImages
 
     val selectedEngineDisplayName: String
-        get() = availableEngines.firstOrNull { it.id == selectedEngineId }?.displayName ?: "Lufash 1.0"
+        get() = availableEngines.firstOrNull { it.id == selectedEngineId }?.displayName ?: "Lufash Local Engine"
+
+    val isSelectedEngineOnDevice: Boolean
+        get() = availableEngines.firstOrNull { it.id == selectedEngineId }?.isOnDevice == true
 
     val supportedResolutions: List<VideoResolution>
         get() = availableEngines
             .firstOrNull { it.id == selectedEngineId }
             ?.supportedResolutions
-            ?: listOf(VideoResolution.RES_720P, VideoResolution.RES_1080P)
+            ?: listOf(VideoResolution.RES_480P, VideoResolution.RES_720P, VideoResolution.RES_1080P)
 
     val selectedEngineMaxReferenceImages: Int
         get() = availableEngines
@@ -108,7 +122,10 @@ sealed interface GenerationUiState {
         val progress: Int,
         val statusMessage: String,
         val operationName: String = "",
-        val estimatedRemainingSeconds: Int? = null
+        val estimatedRemainingSeconds: Int? = null,
+        val stage: String = "PROCESSING",
+        val progressPercent: Int? = null,
+        val thumbnailUri: String? = null
     ) : GenerationUiState
 
     data class Success(
@@ -122,7 +139,11 @@ sealed interface GenerationUiState {
         val guidance: String
     ) : GenerationUiState
 
-    data class Error(val message: String) : GenerationUiState
+    data class Error(
+        val message: String,
+        val jobId: String? = null,
+        val operationName: String? = null
+    ) : GenerationUiState
 }
 
 sealed interface PromptEnhanceState {
@@ -149,11 +170,17 @@ class StudioViewModel(
     private val promptDirector: PromptDirectorRepository = PromptDirectorRepository(),
     private val engineRegistry: VideoEngineRegistry = VideoEngineRegistry(),
     private val orchestrator: HybridBrainOrchestrator = HybridBrainOrchestrator(engineRegistry),
-    private val jobQueueManager: JobQueueManager = JobQueueManager(repository)
+    private val jobQueueManager: JobQueueManager = JobQueueManager(repository),
+    private val guestId: String? = null,
+    private val guestProjectStore: GuestProjectStore? = null,
+    private val videoApi: VideoGenerationApi = VideoGenerationApi()
 ) : ViewModel() {
 
     val isGuest: Boolean
         get() = currentUserId.isNullOrBlank()
+
+    val effectiveGuestId: String
+        get() = guestId.orEmpty()
 
     private val _workspace = MutableStateFlow(
         StudioWorkspaceState(availableEngines = engineRegistry.listEngines())
@@ -162,6 +189,9 @@ class StudioViewModel(
 
     private val _generationState = MutableStateFlow<GenerationUiState>(GenerationUiState.Idle)
     val generationState: StateFlow<GenerationUiState> = _generationState.asStateFlow()
+
+    private val _showGenerationOverlay = MutableStateFlow(false)
+    val showGenerationOverlay: StateFlow<Boolean> = _showGenerationOverlay.asStateFlow()
 
     private val _promptEnhanceState = MutableStateFlow<PromptEnhanceState>(PromptEnhanceState.Idle)
     val promptEnhanceState: StateFlow<PromptEnhanceState> = _promptEnhanceState.asStateFlow()
@@ -176,43 +206,55 @@ class StudioViewModel(
     val actionMessage: StateFlow<String?> = _actionMessage.asStateFlow()
 
     private var activeGenerationJob: Job? = null
+    private var lastSubmittedTitle: String = ""
 
-    val creationsState: StateFlow<CreationsUiState> = if (currentUserId.isNullOrBlank()) {
-        flowOf(CreationsUiState.GuestLocked)
-    } else {
-        repository.observeCreations(currentUserId)
-            .map<List<VideoCreation>, CreationsUiState> { CreationsUiState.Success(it) }
-            .catch { error ->
-                val firestoreError = generateSequence(error) { it.cause }
-                    .filterIsInstance<FirebaseFirestoreException>()
-                    .firstOrNull()
-                if (firestoreError == null && error is CancellationException) throw error
-                val root = firestoreError ?: error
-                Log.w(TAG, "Error observing creations", root)
-                emit(CreationsUiState.Error(root.message ?: "Failed to load creations"))
-            }
+    val creationsState: StateFlow<CreationsUiState> = when {
+        !currentUserId.isNullOrBlank() -> {
+            repository.observeCreations(currentUserId)
+                .map<List<VideoCreation>, CreationsUiState> { CreationsUiState.Success(it) }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val root = firestoreError ?: error
+                    Log.w(TAG, "Error observing creations", root)
+                    emit(CreationsUiState.Error(root.message ?: "Failed to load creations"))
+                }
+        }
+        guestProjectStore != null -> {
+            guestProjectStore.creations
+                .map<List<VideoCreation>, CreationsUiState> { CreationsUiState.Success(it) }
+        }
+        else -> flowOf(CreationsUiState.GuestLocked)
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000L),
-        initialValue = if (currentUserId.isNullOrBlank()) CreationsUiState.GuestLocked else CreationsUiState.Loading
+        initialValue = when {
+            !currentUserId.isNullOrBlank() -> CreationsUiState.Loading
+            guestProjectStore != null -> CreationsUiState.Success(guestProjectStore.snapshotCreations())
+            else -> CreationsUiState.GuestLocked
+        }
     )
 
-    val jobsState: StateFlow<List<VideoGenerationJob>> = if (currentUserId.isNullOrBlank()) {
-        flowOf(emptyList())
-    } else {
-        repository.observeJobs(currentUserId)
-            .catch { error ->
-                val firestoreError = generateSequence(error) { it.cause }
-                    .filterIsInstance<FirebaseFirestoreException>()
-                    .firstOrNull()
-                if (firestoreError == null && error is CancellationException) throw error
-                Log.w(TAG, "Error observing jobs", firestoreError ?: error)
-                emit(emptyList())
-            }
+    val jobsState: StateFlow<List<VideoGenerationJob>> = when {
+        !currentUserId.isNullOrBlank() -> {
+            repository.observeJobs(currentUserId)
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    Log.w(TAG, "Error observing jobs", firestoreError ?: error)
+                    emit(emptyList())
+                }
+        }
+        guestProjectStore != null -> guestProjectStore.jobs
+        else -> flowOf(emptyList())
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000L),
-        initialValue = emptyList()
+        initialValue = guestProjectStore?.snapshotJobs().orEmpty()
     )
 
     private inline fun updateCurrentModeDraft(
@@ -556,14 +598,15 @@ class StudioViewModel(
     }
 
     fun generateVideo(context: Context, onNavigateToPreview: () -> Unit) {
-        if (isGuest || currentUserId.isNullOrBlank()) {
-            requestGuestPrompt("AI Video Generation")
-            return
-        }
-
         val validationError = validateWorkspace()
         if (validationError != null) {
             _generationState.value = GenerationUiState.Error(validationError)
+            return
+        }
+
+        val ownerId = currentUserId?.takeIf { it.isNotBlank() } ?: effectiveGuestId
+        if (ownerId.isBlank()) {
+            _generationState.value = GenerationUiState.Error("Unable to determine user or guest identity.")
             return
         }
 
@@ -593,7 +636,8 @@ class StudioViewModel(
             engineId = w.selectedEngineId,
             cinemaMode = w.cinemaMode,
             lensMm = if (w.cinemaMode) w.cinemaLens.mm else null,
-            characterLock = w.mode == GenerationMode.CHARACTER_REFERENCE
+            characterLock = w.mode == GenerationMode.CHARACTER_REFERENCE,
+            ownerId = ownerId
         )
 
         if (!engine.info.isConfigured) {
@@ -605,10 +649,17 @@ class StudioViewModel(
             return
         }
 
+        val derivedTitle = w.title.ifBlank {
+            request.prompt.split(Regex("\\s+")).take(5).joinToString(" ").take(60)
+        }
+        val previewThumbUri = request.firstFrameUri
+            ?: request.referenceImages.firstOrNull()?.uriString
+        lastSubmittedTitle = derivedTitle
+
         activeGenerationJob?.cancel()
         activeGenerationJob = viewModelScope.launch {
             val jobRecord = VideoGenerationJob(
-                userId = currentUserId,
+                userId = ownerId,
                 mode = request.mode.name,
                 prompt = request.prompt,
                 durationSeconds = request.durationSeconds.toLong(),
@@ -620,45 +671,80 @@ class StudioViewModel(
                 progress = 0L
             )
 
-            val jobIdResult = jobQueueManager.createInitialJob(jobRecord)
-            val jobId = jobIdResult.getOrNull().orEmpty()
-            if (jobIdResult.isFailure || jobId.isBlank()) {
-                _generationState.value = GenerationUiState.Error(
-                    jobIdResult.exceptionOrNull()?.localizedMessage
-                        ?: "Could not initialize generation job in Firestore."
-                )
-                return@launch
+            val jobId: String = if (isGuest) {
+                val localStore = guestProjectStore ?: run {
+                    _generationState.value = GenerationUiState.Error("Guest project storage is unavailable.")
+                    return@launch
+                }
+                localStore.upsertJob(jobRecord).id
+            } else {
+                val jobIdResult = jobQueueManager.createInitialJob(jobRecord)
+                val created = jobIdResult.getOrNull().orEmpty()
+                if (jobIdResult.isFailure || created.isBlank()) {
+                    _generationState.value = GenerationUiState.Error(
+                        jobIdResult.exceptionOrNull()?.localizedMessage
+                            ?: "Could not initialize generation job in Firestore."
+                    )
+                    return@launch
+                }
+                created
             }
 
+            _showGenerationOverlay.value = true
+            val isOnDeviceEngine = engine.info.isOnDevice
             _generationState.value = GenerationUiState.Generating(
                 jobId = jobId,
-                progress = 8,
-                statusMessage = "Connecting to ${engine.info.displayName}...",
-                estimatedRemainingSeconds = null
+                progress = 0,
+                statusMessage = if (isOnDeviceEngine) {
+                    "Initializing ${engine.info.displayName}..."
+                } else {
+                    "Connecting to ${engine.info.displayName}..."
+                },
+                estimatedRemainingSeconds = null,
+                stage = if (isOnDeviceEngine) "CHECKING_RESOURCES" else "PROCESSING",
+                progressPercent = null,
+                thumbnailUri = previewThumbUri
+            )
+            if (isOnDeviceEngine) {
+                LocalRenderService.start(
+                    context = context.applicationContext,
+                    jobId = jobId,
+                    title = derivedTitle,
+                    stage = "Checking resources",
+                    progressPercent = null
+                )
+            }
+            RenderNotificationHelper.notifyRenderProgress(
+                context = context.applicationContext,
+                jobId = jobId,
+                title = derivedTitle,
+                stageLabel = "Processing",
+                progressPercent = null
             )
 
             val result = orchestrator.executePipeline(
                 context = context.applicationContext,
                 request = request,
-                onStageChanged = { stage, progress, msg ->
+                onStageChanged = { stage, _, msg ->
                     val current = _generationState.value as? GenerationUiState.Generating
-                    _generationState.value = GenerationUiState.Generating(
-                        jobId = jobId,
-                        progress = progress,
-                        statusMessage = "${stage.label}: $msg",
-                        operationName = current?.operationName.orEmpty(),
-                        estimatedRemainingSeconds = current?.estimatedRemainingSeconds
-                    )
+                    if (current != null) {
+                        _generationState.value = current.copy(
+                            statusMessage = "${stage.label}: $msg"
+                        )
+                    }
                 },
                 onOperationStarted = { opName ->
                     val current = _generationState.value as? GenerationUiState.Generating
                     if (current != null) {
                         _generationState.value = current.copy(operationName = opName)
                     }
-                    jobQueueManager.syncStatus(
+                    syncJobRecord(
+                        localStore = guestProjectStore,
+                        ownerId = ownerId,
                         jobId = jobId,
+                        baseRecord = jobRecord,
                         status = JobStatus.PROCESSING,
-                        progress = 28,
+                        progress = 0,
                         operationName = opName
                     )
                 },
@@ -670,90 +756,434 @@ class StudioViewModel(
                 },
                 onReferenceStatusChanged = { refId, status, err ->
                     updateReferenceUploadStatus(refId, status, err)
+                },
+                onTelemetryChanged = { stageName, progressPct, etaSec ->
+                    val current = _generationState.value as? GenerationUiState.Generating
+                    val validPct = progressPct?.coerceIn(0, 100)
+                    if (current != null) {
+                        _generationState.value = current.copy(
+                            stage = stageName,
+                            progressPercent = validPct,
+                            progress = validPct ?: current.progress,
+                            estimatedRemainingSeconds = etaSec
+                        )
+                    }
+                    val stageLabel = formatStageLabel(stageName)
+                    val activeNotifyId = current?.operationName?.ifBlank { jobId } ?: jobId
+                    if (stageName in setOf(
+                            "CHECKING_RESOURCES",
+                            "LOADING_FRAMES",
+                            "PROCESSING",
+                            "RENDERING",
+                            "ENCODING_MP4",
+                            "FINALIZING"
+                        )
+                    ) {
+                        if (isOnDeviceEngine) {
+                            LocalRenderService.update(
+                                context = context.applicationContext,
+                                jobId = activeNotifyId,
+                                title = derivedTitle,
+                                stage = stageLabel,
+                                progressPercent = validPct
+                            )
+                        }
+                        RenderNotificationHelper.notifyRenderProgress(
+                            context = context.applicationContext,
+                            jobId = activeNotifyId,
+                            title = derivedTitle,
+                            stageLabel = stageLabel,
+                            progressPercent = validPct
+                        )
+                    }
                 }
             )
 
-            when (result) {
-                is EngineGenerationResult.Success -> {
-                    repository.updateJobStatus(
-                        jobId = jobId,
-                        status = JobStatus.COMPLETED,
-                        progress = 100,
-                        operationName = result.operationName,
-                        videoUrl = result.remoteVideoUrl
-                    )
-                    val derivedTitle = w.title.ifBlank {
-                        request.prompt.split(Regex("\\s+")).take(5).joinToString(" ").take(60)
+            handleGenerationResult(
+                context = context.applicationContext,
+                result = result,
+                ownerId = ownerId,
+                jobId = jobId,
+                jobRecord = jobRecord,
+                request = request,
+                engineDisplayName = engine.info.displayName,
+                derivedTitle = derivedTitle,
+                onNavigateToPreview = onNavigateToPreview
+            )
+        }
+    }
+
+    fun continueInBackground() {
+        _showGenerationOverlay.value = false
+    }
+
+    fun reopenGenerationTimeline() {
+        if (_generationState.value is GenerationUiState.Generating) {
+            _showGenerationOverlay.value = true
+        }
+    }
+
+    fun retryLastGeneration(context: Context, onNavigateToPreview: () -> Unit) {
+        val currentErr = _generationState.value as? GenerationUiState.Error
+        val opId = currentErr?.operationName?.takeIf { it.isNotBlank() }
+        if (opId != null && !opId.startsWith("local_") && videoApi.isBackendConfigured) {
+            retryBackendJobById(
+                context = context,
+                backendJobId = opId,
+                localJobRecord = null,
+                onNavigateToPreview = onNavigateToPreview
+            )
+        } else {
+            generateVideo(context, onNavigateToPreview)
+        }
+    }
+
+    fun retryJob(context: Context, job: VideoGenerationJob, onNavigateToPreview: () -> Unit) {
+        val opId = job.operationName.takeIf { it.isNotBlank() }
+        if (opId != null && !opId.startsWith("local_") && videoApi.isBackendConfigured) {
+            retryBackendJobById(
+                context = context,
+                backendJobId = opId,
+                localJobRecord = job,
+                onNavigateToPreview = onNavigateToPreview
+            )
+        } else {
+            updatePrompt(job.prompt)
+            selectMode(GenerationMode.safeValueOf(job.mode))
+            generateVideo(context, onNavigateToPreview)
+        }
+    }
+
+    private fun retryBackendJobById(
+        context: Context,
+        backendJobId: String,
+        localJobRecord: VideoGenerationJob?,
+        onNavigateToPreview: () -> Unit
+    ) {
+        val ownerId = currentUserId?.takeIf { it.isNotBlank() } ?: effectiveGuestId
+        if (ownerId.isBlank()) {
+            _generationState.value = GenerationUiState.Error("Unable to determine session identity for retry.")
+            return
+        }
+        val baseUrl = videoApi.backendBaseUrl
+        val jobId = localJobRecord?.id?.ifBlank { backendJobId } ?: backendJobId
+        val title = (localJobRecord?.prompt ?: lastSubmittedTitle)
+            .split(Regex("\\s+")).take(5).joinToString(" ").take(60)
+            .ifBlank { "Retried Video" }
+
+        activeGenerationJob?.cancel()
+        activeGenerationJob = viewModelScope.launch {
+            _showGenerationOverlay.value = true
+            _generationState.value = GenerationUiState.Generating(
+                jobId = jobId,
+                progress = 0,
+                statusMessage = "Re-queuing job on Lufash 1.0...",
+                operationName = backendJobId,
+                stage = "PROCESSING",
+                progressPercent = null
+            )
+            try {
+                val idToken = resolveAuthBearerToken(context.applicationContext, baseUrl)
+                val initial = videoApi.retryJob(baseUrl, idToken, backendJobId)
+                val activeBackendJobId = initial.jobId.ifBlank { backendJobId }
+                var latest = initial
+                for (attempt in 1..48) {
+                    currentCoroutineContext().ensureActive()
+                    val stageName = latest.stage ?: when (latest.status) {
+                        JobStatus.COMPLETED -> "COMPLETED"
+                        JobStatus.FAILED -> "FAILED"
+                        JobStatus.PROCESSING -> "RENDERING"
+                        else -> "PROCESSING"
                     }
-                    val creation = VideoCreation(
-                        userId = currentUserId,
-                        title = derivedTitle,
-                        prompt = request.prompt,
-                        negativePrompt = request.negativePrompt,
-                        mode = request.mode.name,
-                        durationSeconds = request.durationSeconds.toLong(),
-                        aspectRatio = request.aspectRatio.label,
-                        resolution = request.resolution.label,
-                        quality = request.quality.name,
-                        engineName = engine.info.displayName,
-                        videoUrl = result.remoteVideoUrl,
-                        localFileName = result.localVideoFile.name,
-                        thumbnailUrl = request.firstFrameUri.orEmpty(),
-                        cameraMovement = request.cameraMovement,
-                        lightingStyle = request.lightingStyle
+                    _generationState.value = GenerationUiState.Generating(
+                        jobId = jobId,
+                        progress = latest.progressPercent ?: 0,
+                        statusMessage = "Lufash 1.0 status: ${latest.status.displayLabel}",
+                        operationName = activeBackendJobId,
+                        estimatedRemainingSeconds = latest.estimatedRemainingSeconds,
+                        stage = stageName,
+                        progressPercent = latest.progressPercent
                     )
-                    _activePreviewCreation.value = creation
-                    _generationState.value = GenerationUiState.Success(creation, result.localVideoFile)
-                    RenderNotificationHelper.notifyRenderCompleted(
+                    RenderNotificationHelper.notifyRenderProgress(
                         context = context.applicationContext,
-                        title = derivedTitle,
-                        jobId = jobId
+                        jobId = activeBackendJobId,
+                        title = title,
+                        stageLabel = formatStageLabel(stageName),
+                        progressPercent = latest.progressPercent
                     )
-                    onNavigateToPreview()
+                    if (latest.status == JobStatus.COMPLETED || latest.status == JobStatus.FAILED) {
+                        break
+                    }
+                    delay(5_000L)
+                    latest = videoApi.getJobStatus(baseUrl, idToken, activeBackendJobId)
                 }
 
-                is EngineGenerationResult.ConfigurationRequired -> {
-                    repository.updateJobStatus(
+                if (latest.status == JobStatus.FAILED) {
+                    val msg = latest.errorMessage ?: "Retry failed on the video server."
+                    handleGenerationResult(
+                        context = context.applicationContext,
+                        result = EngineGenerationResult.Failure(msg, activeBackendJobId),
+                        ownerId = ownerId,
                         jobId = jobId,
-                        status = JobStatus.FAILED,
-                        progress = 0,
-                        errorMessage = result.guidance
+                        jobRecord = localJobRecord ?: VideoGenerationJob(
+                            id = jobId,
+                            userId = ownerId,
+                            prompt = title,
+                            engineName = "Lufash 1.0",
+                            operationName = activeBackendJobId
+                        ),
+                        request = null,
+                        engineDisplayName = "Lufash 1.0",
+                        derivedTitle = title,
+                        onNavigateToPreview = onNavigateToPreview
                     )
-                    _generationState.value = GenerationUiState.ConfigurationRequired(
-                        engineName = result.engineName,
-                        title = result.title,
-                        guidance = result.guidance
-                    )
+                    return@launch
                 }
 
-                is EngineGenerationResult.Failure -> {
-                    repository.updateJobStatus(
+                val videoPath = latest.videoPath
+                if (latest.status != JobStatus.COMPLETED || videoPath.isNullOrBlank()) {
+                    _showGenerationOverlay.value = false
+                    _generationState.value = GenerationUiState.Error(
+                        message = "Retried job finished without a video output.",
                         jobId = jobId,
-                        status = JobStatus.FAILED,
-                        progress = 0,
-                        operationName = result.operationName,
-                        errorMessage = result.message
+                        operationName = activeBackendJobId
                     )
-                    _generationState.value = GenerationUiState.Error(result.message)
-                    RenderNotificationHelper.notifyRenderFailed(
-                        context = context.applicationContext,
-                        reason = result.message,
-                        jobId = jobId
-                    )
+                    return@launch
                 }
+
+                val file = videoApi.downloadCompletedVideo(context.applicationContext, baseUrl, idToken, videoPath)
+                handleGenerationResult(
+                    context = context.applicationContext,
+                    result = EngineGenerationResult.Success(file, "$baseUrl$videoPath", activeBackendJobId),
+                    ownerId = ownerId,
+                    jobId = jobId,
+                    jobRecord = localJobRecord ?: VideoGenerationJob(
+                        id = jobId,
+                        userId = ownerId,
+                        prompt = title,
+                        engineName = "Lufash 1.0",
+                        operationName = activeBackendJobId
+                    ),
+                    request = null,
+                    engineDisplayName = "Lufash 1.0",
+                    derivedTitle = title,
+                    onNavigateToPreview = onNavigateToPreview
+                )
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: Exception) {
+                val msg = e.localizedMessage ?: "Failed to retry video generation."
+                _showGenerationOverlay.value = false
+                _generationState.value = GenerationUiState.Error(msg, jobId = jobId, operationName = backendJobId)
+                RenderNotificationHelper.notifyRenderFailed(context.applicationContext, msg, backendJobId)
             }
         }
     }
 
-    fun cancelActiveGeneration() {
+    private suspend fun resolveAuthBearerToken(context: Context, baseUrl: String): String {
+        val firebaseToken = Firebase.auth.currentUser?.getIdToken(false)?.await()?.token
+        if (!firebaseToken.isNullOrBlank()) return firebaseToken
+        return GuestSessionManager.ensureGuestSessionToken(context, baseUrl).token
+    }
+
+    private suspend fun handleGenerationResult(
+        context: Context,
+        result: EngineGenerationResult,
+        ownerId: String,
+        jobId: String,
+        jobRecord: VideoGenerationJob,
+        request: VideoGenerationRequest?,
+        engineDisplayName: String,
+        derivedTitle: String,
+        onNavigateToPreview: () -> Unit
+    ) {
+        LocalRenderService.stop(context)
+        when (result) {
+            is EngineGenerationResult.Success -> {
+                val notifyId = result.operationName.ifBlank { jobId }
+                syncJobRecord(
+                    localStore = guestProjectStore,
+                    ownerId = ownerId,
+                    jobId = jobId,
+                    baseRecord = jobRecord,
+                    status = JobStatus.COMPLETED,
+                    progress = 100,
+                    operationName = result.operationName,
+                    videoUrl = result.remoteVideoUrl
+                )
+                val videosRoot = runCatching { File(context.filesDir, "videos").canonicalFile }.getOrNull()
+                val canonicalOutput = runCatching { result.localVideoFile.canonicalFile }.getOrNull()
+                val storedLocalName = if (videosRoot != null &&
+                    canonicalOutput != null &&
+                    canonicalOutput.path.startsWith(videosRoot.path + File.separator)
+                ) {
+                    canonicalOutput.relativeTo(videosRoot).path
+                } else {
+                    result.localVideoFile.name
+                }
+                val creation = VideoCreation(
+                    id = if (isGuest) "gcr_${notifyId.take(20)}" else "",
+                    userId = ownerId,
+                    title = derivedTitle,
+                    prompt = request?.prompt ?: jobRecord.prompt,
+                    negativePrompt = request?.negativePrompt.orEmpty(),
+                    mode = request?.mode?.name ?: jobRecord.mode,
+                    durationSeconds = (request?.durationSeconds ?: jobRecord.durationSeconds.toInt()).toLong(),
+                    aspectRatio = request?.aspectRatio?.label ?: jobRecord.aspectRatio,
+                    resolution = request?.resolution?.label ?: jobRecord.resolution,
+                    quality = request?.quality?.name ?: jobRecord.quality,
+                    engineName = engineDisplayName,
+                    videoUrl = result.remoteVideoUrl,
+                    localFileName = storedLocalName,
+                    thumbnailUrl = request?.firstFrameUri.orEmpty(),
+                    cameraMovement = request?.cameraMovement.orEmpty(),
+                    lightingStyle = request?.lightingStyle.orEmpty()
+                )
+                val savedCreation = if (isGuest) {
+                    guestProjectStore?.saveCreation(creation) ?: creation
+                } else {
+                    val saveRes = repository.saveCreation(creation)
+                    saveRes.getOrNull()?.let { creation.copy(id = it) } ?: creation
+                }
+                val wasWatching = _showGenerationOverlay.value
+                _showGenerationOverlay.value = false
+                _activePreviewCreation.value = savedCreation
+                _generationState.value = GenerationUiState.Success(savedCreation, result.localVideoFile)
+                RenderNotificationHelper.notifyRenderCompleted(
+                    context = context,
+                    title = derivedTitle,
+                    jobId = notifyId
+                )
+                if (wasWatching) {
+                    onNavigateToPreview()
+                }
+            }
+
+            is EngineGenerationResult.ConfigurationRequired -> {
+                syncJobRecord(
+                    localStore = guestProjectStore,
+                    ownerId = ownerId,
+                    jobId = jobId,
+                    baseRecord = jobRecord,
+                    status = JobStatus.FAILED,
+                    progress = 0,
+                    errorMessage = result.guidance
+                )
+                RenderNotificationHelper.cancelProgressNotification(context, jobId)
+                _showGenerationOverlay.value = false
+                _generationState.value = GenerationUiState.ConfigurationRequired(
+                    engineName = result.engineName,
+                    title = result.title,
+                    guidance = result.guidance
+                )
+            }
+
+            is EngineGenerationResult.Failure -> {
+                val notifyId = result.operationName.ifBlank { jobId }
+                syncJobRecord(
+                    localStore = guestProjectStore,
+                    ownerId = ownerId,
+                    jobId = jobId,
+                    baseRecord = jobRecord,
+                    status = JobStatus.FAILED,
+                    progress = 0,
+                    operationName = result.operationName,
+                    errorMessage = result.message
+                )
+                _showGenerationOverlay.value = false
+                _generationState.value = GenerationUiState.Error(
+                    message = result.message,
+                    jobId = jobId,
+                    operationName = result.operationName.takeIf { it.isNotBlank() }
+                )
+                RenderNotificationHelper.notifyRenderFailed(
+                    context = context,
+                    reason = result.message,
+                    jobId = notifyId
+                )
+            }
+        }
+    }
+
+    private suspend fun syncJobRecord(
+        localStore: GuestProjectStore?,
+        ownerId: String,
+        jobId: String,
+        baseRecord: VideoGenerationJob,
+        status: JobStatus,
+        progress: Int,
+        operationName: String? = null,
+        videoUrl: String? = null,
+        errorMessage: String? = null
+    ) {
+        if (isGuest && localStore != null) {
+            localStore.upsertJob(
+                baseRecord.copy(
+                    id = jobId,
+                    userId = ownerId,
+                    status = status.name,
+                    progress = progress.toLong(),
+                    operationName = operationName ?: baseRecord.operationName,
+                    videoUrl = videoUrl ?: baseRecord.videoUrl,
+                    errorMessage = errorMessage ?: baseRecord.errorMessage
+                )
+            )
+        } else if (!isGuest) {
+            repository.updateJobStatus(
+                jobId = jobId,
+                status = status,
+                progress = progress,
+                operationName = operationName,
+                videoUrl = videoUrl,
+                errorMessage = errorMessage
+            )
+        }
+    }
+
+    fun openCreationByJobId(jobId: String): Boolean {
+        if (jobId.isBlank()) return false
+        val creations = (creationsState.value as? CreationsUiState.Success)?.items.orEmpty()
+        val matchingJob = jobsState.value.firstOrNull {
+            it.id == jobId || it.operationName == jobId
+        }
+        val matched = creations.firstOrNull {
+            it.id == jobId ||
+                it.id == "gcr_${jobId.take(20)}" ||
+                (matchingJob != null && matchingJob.videoUrl.isNotBlank() && it.videoUrl == matchingJob.videoUrl)
+        }
+        if (matched != null) {
+            _activePreviewCreation.value = matched
+            return true
+        }
+        return false
+    }
+
+    fun cancelActiveGeneration(context: Context? = null) {
+        val current = _generationState.value as? GenerationUiState.Generating
         activeGenerationJob?.cancel()
         activeGenerationJob = null
+        _showGenerationOverlay.value = false
         _generationState.value = GenerationUiState.Idle
+        if (context != null) {
+            LocalRenderService.stop(context)
+            if (current != null) {
+                RenderNotificationHelper.cancelProgressNotification(
+                    context,
+                    current.operationName.ifBlank { current.jobId }
+                )
+            }
+        }
     }
 
     fun saveCreationToLibrary(creation: VideoCreation) {
         if (isGuest) {
-            requestGuestPrompt("Save to My Creations")
+            val localStore = guestProjectStore
+            if (localStore == null) {
+                requestGuestPrompt("Save to My Creations")
+                return
+            }
+            localStore.saveCreation(creation)
+            _actionMessage.value = "Saved locally in Guest Library"
             return
         }
         viewModelScope.launch {
@@ -768,7 +1198,13 @@ class StudioViewModel(
 
     fun deleteCreation(context: Context, creation: VideoCreation) {
         if (isGuest) {
-            requestGuestPrompt("Manage Creations")
+            val localStore = guestProjectStore
+            if (localStore == null) {
+                requestGuestPrompt("Manage Creations")
+                return
+            }
+            localStore.deleteCreation(creation)
+            _actionMessage.value = "Project deleted"
             return
         }
         viewModelScope.launch {
@@ -806,20 +1242,40 @@ class StudioViewModel(
         return localFile?.toURI()?.toString() ?: creation.videoUrl.takeIf { it.isNotBlank() }
     }
 
+    private fun formatStageLabel(stage: String): String = when (stage.uppercase()) {
+        "CHECKING_RESOURCES" -> "Checking Resources"
+        "LOADING_FRAMES" -> "Loading Frames"
+        "RENDERING", "ENCODING_MP4" -> "Rendering"
+        "FINALIZING" -> "Finalizing"
+        "COMPLETED" -> "Completed"
+        "FAILED" -> "Failed"
+        else -> "Processing"
+    }
+
     companion object {
         private const val TAG = "StudioViewModel"
         const val MAX_REFERENCE_IMAGES = 5
 
-        fun provideFactory(currentUserId: String?): ViewModelProvider.Factory = viewModelFactory {
+        fun provideFactory(
+            currentUserId: String?,
+            guestId: String? = null
+        ): ViewModelProvider.Factory = viewModelFactory {
             initializer {
                 val app = checkNotNull(this[ViewModelProvider.AndroidViewModelFactory.APPLICATION_KEY]) {
                     "APPLICATION_KEY missing"
                 }
                 val databaseId = app.getString(R.string.firestore_database_id)
                 val db = FirebaseFirestore.getInstance(databaseId)
+                val resolvedGuestStore = if (currentUserId.isNullOrBlank() && !guestId.isNullOrBlank()) {
+                    GuestProjectStore(app.applicationContext, guestId)
+                } else {
+                    null
+                }
                 StudioViewModel(
                     currentUserId = currentUserId,
-                    repository = CreationsRepository(db)
+                    repository = CreationsRepository(db),
+                    guestId = guestId,
+                    guestProjectStore = resolvedGuestStore
                 )
             }
         }

@@ -538,7 +538,7 @@ fun DeviceCompatibilityScreen(
                             color = TextSecondary
                         )
                         Text(
-                            text = "Video generation executes on the configured Lufash AI backend server. Scanning optimizes local animations, layout, playback handling, and export storage checks — it does not increase backend model capacity or silently change your selected duration, aspect ratio, resolution, or quality.",
+                            text = "Lufash AI defaults to offline on-device rendering using Android MediaCodec H.264 hardware encoding for image/keyframe/reference reels, with an optional remote cloud backend (VIDEO_BACKEND_URL). Scanning optimizes local animations, layout, playback handling, and memory/storage checks without silently altering your chosen duration, aspect ratio, resolution, or quality.",
                             style = MaterialTheme.typography.bodySmall,
                             color = TextSecondary
                         )

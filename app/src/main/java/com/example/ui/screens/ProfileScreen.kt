@@ -31,9 +31,12 @@ import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.OfflineBolt
 import androidx.compose.material.icons.filled.PhoneAndroid
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material.icons.outlined.Visibility
@@ -62,6 +65,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import coil.compose.AsyncImage
 import com.example.data.ai.EngineInfo
+import com.example.data.auth.GuestSessionManager
 import com.example.data.device.CompatibilityStatus
 import com.example.data.device.DeviceCompatibilityScanner
 import com.example.data.model.JobStatus
@@ -105,8 +109,11 @@ fun ProfileSettingsScreen(
     onSelectEngine: (String) -> Unit,
     onLinkPhoneClick: () -> Unit,
     onOpenDeviceCompatibility: () -> Unit = {},
+    onOpenLocalModels: () -> Unit = {},
     onSignInClick: () -> Unit,
-    onSignOutClick: () -> Unit
+    onSignOutClick: () -> Unit,
+    onOpenLoginScreen: () -> Unit = {},
+    onRetryJob: ((VideoGenerationJob) -> Unit)? = null
 ) {
     val context = LocalContext.current
     var notifState by remember {
@@ -305,12 +312,16 @@ fun ProfileSettingsScreen(
                                 }
 
                                 else -> {
+                                    val guestId = (sessionMode as? SessionMode.Guest)?.guestId.orEmpty()
+                                    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+                                    var guestIdCopied by remember { mutableStateOf(false) }
+
                                     GlassIconBadge(
                                         icon = Icons.Outlined.Visibility,
                                         contentDescription = "Guest Account",
                                         containerSize = 58.dp,
                                         iconSize = 28.dp,
-                                        tint = AccentPink,
+                                        tint = AccentViolet,
                                         gradient = GlassBrushes.iconSoftVioletPink,
                                         shape = CircleShape
                                     )
@@ -320,30 +331,58 @@ fun ProfileSettingsScreen(
                                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                                         ) {
                                             Text(
-                                                text = "Guest",
+                                                text = "Guest User",
                                                 style = MaterialTheme.typography.titleLarge,
                                                 color = TextPrimary
                                             )
                                             Surface(
                                                 shape = RoundedCornerShape(8.dp),
-                                                color = GlassMistRose,
-                                                border = BorderStroke(1.dp, AccentPink.copy(alpha = 0.30f))
+                                                color = AccentContainer.copy(alpha = 0.80f),
+                                                border = BorderStroke(1.dp, AccentViolet.copy(alpha = 0.30f))
                                             ) {
                                                 Text(
-                                                    text = "PREVIEW ONLY",
+                                                    text = "GUEST MODE",
                                                     style = MaterialTheme.typography.labelSmall.copy(
                                                         fontWeight = FontWeight.Bold
                                                     ),
-                                                    color = AccentPink,
+                                                    color = AccentViolet,
                                                     modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                                                 )
                                             }
                                         }
                                         Text(
-                                            text = "Sign in with Google to save creations and run cloud video generation.",
+                                            text = "Full video studio access. Upgrade to Google anytime without losing your projects.",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = TextSecondary
                                         )
+                                        if (guestId.isNotBlank()) {
+                                            Spacer(modifier = Modifier.height(6.dp))
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                Text(
+                                                    text = "ID: ${GuestSessionManager.formatShortGuestId(guestId)}",
+                                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                                    color = AccentBlue,
+                                                    modifier = Modifier.testTag("profile_guest_id_text")
+                                                )
+                                                IconButton(
+                                                    onClick = {
+                                                        clipboard.setText(androidx.compose.ui.text.AnnotatedString(guestId))
+                                                        guestIdCopied = true
+                                                    },
+                                                    modifier = Modifier.testTag("profile_copy_guest_id_button")
+                                                ) {
+                                                    Icon(
+                                                        imageVector = if (guestIdCopied) Icons.Filled.CheckCircle else Icons.Filled.ContentCopy,
+                                                        contentDescription = "Copy Guest ID",
+                                                        tint = if (guestIdCopied) StatusSuccess else AccentViolet,
+                                                        modifier = Modifier.size(16.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -367,13 +406,13 @@ fun ProfileSettingsScreen(
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
-                                    text = "Continue with Google",
+                                    text = "Upgrade with Google (Keep Projects)",
                                     color = TextOnGradient,
                                     style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
                                 )
                             }
                             OutlinedButton(
-                                onClick = onSignOutClick,
+                                onClick = onOpenLoginScreen,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(48.dp)
@@ -385,7 +424,7 @@ fun ProfileSettingsScreen(
                                     contentColor = TextSecondary
                                 )
                             ) {
-                                Text("Return to Login Screen", color = TextSecondary)
+                                Text("Sign In / Other Options", color = TextSecondary)
                             }
                         } else if (sessionMode is SessionMode.Authenticated) {
                             if (sessionMode.phoneNumber.isBlank()) {
@@ -470,7 +509,7 @@ fun ProfileSettingsScreen(
                         }
 
                         Text(
-                            text = "Hybrid Brain Orchestrator routes Prompt & Vision Intelligence through Firebase AI Logic, dispatches video renders via the modular AI Model Router, and validates outputs before Firestore storage.",
+                            text = "Runs offline on-device by default using Android MediaCodec H.264 MP4 rendering. Optional remote server rendering can still be configured via VIDEO_BACKEND_URL.",
                             style = MaterialTheme.typography.bodySmall,
                             color = TextSecondary
                         )
@@ -559,11 +598,82 @@ fun ProfileSettingsScreen(
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Text(
-                                    text = "Connect VIDEO_BACKEND_URL to link your private Lufash 1.0 video generation backend.",
+                                    text = "VIDEO_BACKEND_URL is optional — local on-device rendering works completely offline for Guest and signed-in accounts.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = TextSecondary
                                 )
                             }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Local AI Models & Hardware Acceleration Entry Card
+        item {
+            GlassEntrance(delayMillis = 50) {
+                GlassCard(
+                    shape = RoundedCornerShape(22.dp),
+                    contentPadding = PaddingValues(18.dp)
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            GlassIconBadge(
+                                icon = Icons.Filled.OfflineBolt,
+                                contentDescription = null,
+                                containerSize = 36.dp,
+                                iconSize = 18.dp,
+                                tint = AccentViolet,
+                                gradient = GlassBrushes.iconSoftBlueViolet
+                            )
+                            Column {
+                                Text(
+                                    text = "Local AI Models & Hardware",
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = TextPrimary
+                                )
+                                Text(
+                                    text = "MediaTek/GPU probe, runtime matrix & offline model storage",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = TextSecondary
+                                )
+                            }
+                        }
+
+                        Text(
+                            text = "Inspect actual GPU/Vulkan/RAM budget, tiled 720p chunk planning, and import or verify quantized offline weights without requiring any cloud GPU server.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary
+                        )
+
+                        OutlinedButton(
+                            onClick = onOpenLocalModels,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, AccentViolet.copy(alpha = 0.45f)),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                containerColor = GlassPureWhite.copy(alpha = 0.88f),
+                                contentColor = AccentViolet
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("profile_open_local_models_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.OfflineBolt,
+                                contentDescription = null,
+                                tint = AccentViolet,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Open Local AI Models",
+                                color = AccentViolet,
+                                fontWeight = FontWeight.SemiBold
+                            )
                         }
                     }
                 }
@@ -773,8 +883,8 @@ fun ProfileSettingsScreen(
             }
         }
 
-        // Recent Generation Jobs Status (Authenticated users)
-        if (sessionMode is SessionMode.Authenticated && recentJobs.isNotEmpty()) {
+        // Recent Generation Jobs Status (Both Guest and Authenticated users)
+        if (recentJobs.isNotEmpty()) {
             item {
                 GlassEntrance(delayMillis = 100) {
                     GlassCard(
@@ -787,7 +897,7 @@ fun ProfileSettingsScreen(
                                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                                 color = TextPrimary
                             )
-                            recentJobs.take(5).forEach { job ->
+                            recentJobs.take(8).forEach { job ->
                                 val status = JobStatus.safeValueOf(job.status)
                                 val (badgeBg, badgeColor) = when (status) {
                                     JobStatus.COMPLETED -> StatusSuccessContainer to StatusSuccess
@@ -801,41 +911,71 @@ fun ProfileSettingsScreen(
                                     color = GlassPureWhite.copy(alpha = 0.74f),
                                     border = BorderStroke(1.dp, GlassBorderCool)
                                 ) {
-                                    Row(
+                                    Column(
                                         modifier = Modifier.padding(12.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
-                                        Column(
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .padding(end = 10.dp)
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
                                         ) {
-                                            Text(
-                                                text = job.prompt.take(45),
-                                                style = MaterialTheme.typography.bodySmall.copy(
-                                                    fontWeight = FontWeight.Medium
-                                                ),
-                                                color = TextPrimary
-                                            )
-                                            Text(
-                                                text = "${job.engineName} · ${job.durationSeconds}s · ${job.resolution}",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = TextSecondary
-                                            )
+                                            Column(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .padding(end = 10.dp)
+                                            ) {
+                                                Text(
+                                                    text = job.prompt.take(45),
+                                                    style = MaterialTheme.typography.bodySmall.copy(
+                                                        fontWeight = FontWeight.Medium
+                                                    ),
+                                                    color = TextPrimary
+                                                )
+                                                Text(
+                                                    text = "${job.engineName} · ${job.durationSeconds}s · ${job.resolution}",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = TextSecondary
+                                                )
+                                            }
+                                            Surface(
+                                                shape = RoundedCornerShape(8.dp),
+                                                color = badgeBg
+                                            ) {
+                                                Text(
+                                                    text = status.displayLabel.uppercase(),
+                                                    style = MaterialTheme.typography.labelSmall.copy(
+                                                        fontWeight = FontWeight.Bold
+                                                    ),
+                                                    color = badgeColor,
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                                )
+                                            }
                                         }
-                                        Surface(
-                                            shape = RoundedCornerShape(8.dp),
-                                            color = badgeBg
-                                        ) {
-                                            Text(
-                                                text = status.displayLabel.uppercase(),
-                                                style = MaterialTheme.typography.labelSmall.copy(
-                                                    fontWeight = FontWeight.Bold
-                                                ),
-                                                color = badgeColor,
-                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                            )
+                                        if (status == JobStatus.FAILED && onRetryJob != null) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(
+                                                    text = job.errorMessage.take(64).ifBlank { "Render failed." },
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = StatusError,
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                                IconButton(
+                                                    onClick = { onRetryJob(job) },
+                                                    modifier = Modifier.testTag("retry_job_${job.id}")
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Filled.Refresh,
+                                                        contentDescription = "Retry Job",
+                                                        tint = AccentViolet,
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                }
+                                            }
                                         }
                                     }
                                 }

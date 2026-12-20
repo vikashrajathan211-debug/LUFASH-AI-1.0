@@ -62,8 +62,12 @@ export class JobQueueManager {
       aspectRatio: normalizedRequest.aspectRatio,
       resolution: normalizedRequest.resolution,
       status: JOB_STATUS.WAITING,
+      stage: "PROCESSING",
+      progressPercent: null,
       remoteJobId: "",
       estimatedRemainingSeconds: null,
+      retryCount: 0,
+      normalizedRequest: cloneRequestForRetry(normalizedRequest),
       error: null,
       videoOutputRef: null,
       videoOutputPath: null,
@@ -86,6 +90,8 @@ export class JobQueueManager {
       this.statusManager.assertValidTransition(JOB_STATUS.WAITING, nextStatus);
       return await this.jobStore.update(jobId, {
         status: nextStatus,
+        stage: parseOptionalStage(dispatchResult, nextStatus),
+        progressPercent: parseOptionalProgressPercent(dispatchResult),
         remoteJobId: dispatchResult.remoteJobId,
         estimatedRemainingSeconds: parseOptionalEtaSeconds(dispatchResult),
       });
@@ -95,6 +101,8 @@ export class JobQueueManager {
       });
       await this.jobStore.update(jobId, {
         status: JOB_STATUS.FAILED,
+        stage: "FAILED",
+        progressPercent: null,
         error: {
           code: err.code || "DISPATCH_FAILED",
           message: err.message,
@@ -102,6 +110,49 @@ export class JobQueueManager {
       });
       throw err;
     }
+  }
+
+  async retryJobForUser({ userId, jobId }) {
+    const job = await this.jobStore.get(jobId);
+    if (!job) {
+      throw new NotFoundError(`Generation job "${jobId}" not found.`);
+    }
+    if (job.userId !== userId) {
+      throw new ForbiddenError("You do not have permission to retry this generation job.");
+    }
+    if (job.status !== JOB_STATUS.FAILED) {
+      throw new ForbiddenError("Only failed generation jobs can be retried.");
+    }
+    if (!job.normalizedRequest) {
+      throw new NotFoundError("Original job parameters are unavailable for retry.");
+    }
+    return this.enqueueAndDispatch({
+      ...job.normalizedRequest,
+      userId,
+    });
+  }
+
+  async transferJobsToUser({ fromUserId, toUserId }) {
+    const guestJobs = await this.jobStore.listByUser(fromUserId, 200);
+    let transferred = 0;
+    for (const job of guestJobs) {
+      const movedOutput = await this.videoOutputManager.transferVideoOutputToUser({
+        fromUserId,
+        toUserId,
+        job,
+      });
+      const updatedRequest = job.normalizedRequest
+        ? { ...job.normalizedRequest, userId: toUserId }
+        : null;
+      await this.jobStore.update(job.jobId, {
+        userId: toUserId,
+        videoOutputPath: movedOutput.videoOutputPath,
+        videoOutputRef: movedOutput.videoOutputRef,
+        normalizedRequest: updatedRequest,
+      });
+      transferred += 1;
+    }
+    return transferred;
   }
 
   async getJobForUser({ userId, jobId }) {
@@ -121,17 +172,28 @@ export class JobQueueManager {
       const remoteStatus = String(remote.status || "").toUpperCase();
 
       const remoteEta = parseOptionalEtaSeconds(remote);
+      const remoteProgress = parseOptionalProgressPercent(remote);
+      const remoteStage = parseOptionalStage(remote, remoteStatus);
 
       if (remoteStatus === JOB_STATUS.PROCESSING && job.status === JOB_STATUS.WAITING) {
         this.statusManager.assertValidTransition(job.status, JOB_STATUS.PROCESSING);
         return await this.jobStore.update(jobId, {
           status: JOB_STATUS.PROCESSING,
+          stage: remoteStage || "RENDERING",
+          progressPercent: remoteProgress,
           estimatedRemainingSeconds: remoteEta,
         });
       }
 
-      if (remoteStatus === JOB_STATUS.PROCESSING && remoteEta !== job.estimatedRemainingSeconds) {
+      if (
+        remoteStatus === JOB_STATUS.PROCESSING &&
+        (remoteEta !== job.estimatedRemainingSeconds ||
+          remoteProgress !== job.progressPercent ||
+          remoteStage !== job.stage)
+      ) {
         return await this.jobStore.update(jobId, {
+          stage: remoteStage || job.stage || "RENDERING",
+          progressPercent: remoteProgress,
           estimatedRemainingSeconds: remoteEta,
         });
       }
@@ -143,6 +205,8 @@ export class JobQueueManager {
         });
         return await this.jobStore.update(jobId, {
           status: JOB_STATUS.FAILED,
+          stage: "FAILED",
+          progressPercent: null,
           estimatedRemainingSeconds: null,
           error: { code: "GPU_GENERATION_FAILED", message: errorMsg },
         });
@@ -160,6 +224,8 @@ export class JobQueueManager {
         });
         return await this.jobStore.update(jobId, {
           status: JOB_STATUS.COMPLETED,
+          stage: "COMPLETED",
+          progressPercent: 100,
           estimatedRemainingSeconds: 0,
           videoOutputRef: saved.videoOutputRef,
           videoOutputPath: saved.privatePath,
@@ -187,6 +253,13 @@ export function sanitizeJobResponse(job) {
     aspectRatio: job.aspectRatio,
     resolution: job.resolution,
     status: job.status,
+    stage: job.stage || defaultStageForStatus(job.status),
+    progressPercent:
+      typeof job.progressPercent === "number" && Number.isFinite(job.progressPercent)
+        ? Math.max(0, Math.min(100, Math.round(job.progressPercent)))
+        : job.status === JOB_STATUS.COMPLETED
+          ? 100
+          : null,
     estimatedRemainingSeconds:
       typeof job.estimatedRemainingSeconds === "number" && Number.isFinite(job.estimatedRemainingSeconds)
         ? Math.max(0, Math.round(job.estimatedRemainingSeconds))
@@ -196,6 +269,30 @@ export function sanitizeJobResponse(job) {
     createdAt: job.createdAt,
     updatedAt: job.updatedAt,
   };
+}
+
+function defaultStageForStatus(status) {
+  if (status === JOB_STATUS.COMPLETED) return "COMPLETED";
+  if (status === JOB_STATUS.FAILED) return "FAILED";
+  if (status === JOB_STATUS.PROCESSING) return "RENDERING";
+  return "PROCESSING";
+}
+
+function parseOptionalStage(source, fallbackStatus) {
+  const raw = typeof source?.stage === "string" ? source.stage.trim().toUpperCase() : "";
+  if (["PROCESSING", "RENDERING", "FINALIZING", "COMPLETED", "FAILED"].includes(raw)) {
+    return raw;
+  }
+  return defaultStageForStatus(fallbackStatus);
+}
+
+function parseOptionalProgressPercent(source) {
+  if (!source || typeof source !== "object") return null;
+  const candidate = source.progressPercent ?? source.progress ?? null;
+  if (candidate === null || candidate === undefined || candidate === "") return null;
+  const num = Number(candidate);
+  if (!Number.isFinite(num) || num < 0 || num > 100) return null;
+  return Math.round(num);
 }
 
 function parseOptionalEtaSeconds(source) {
@@ -209,4 +306,14 @@ function parseOptionalEtaSeconds(source) {
   const num = Number(candidate);
   if (!Number.isFinite(num) || num < 0) return null;
   return Math.round(num);
+}
+
+function cloneRequestForRetry(normalizedRequest) {
+  if (!normalizedRequest || typeof normalizedRequest !== "object") return null;
+  return {
+    ...normalizedRequest,
+    referenceImages: Array.isArray(normalizedRequest.referenceImages)
+      ? normalizedRequest.referenceImages.map((ref) => ({ ...ref }))
+      : [],
+  };
 }

@@ -57,12 +57,19 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.activity.compose.BackHandler
+import com.example.BuildConfig
+import com.example.R
 import com.example.data.auth.AdminAuthClient
+import com.example.data.auth.GuestSessionManager
 import com.example.data.auth.onGoogleSignInClicked
 import com.example.data.auth.shouldForceSignOutOnTokenError
 import com.example.data.auth.signOutUser
 import com.example.data.model.SessionMode
+import com.example.data.repository.CreationsRepository
+import com.example.data.repository.GuestProjectStore
 import com.google.firebase.auth.FirebaseAuthException
+import com.google.firebase.firestore.FirebaseFirestore
 import com.example.ui.components.CinematicStudioBackground
 import com.example.ui.components.GlassBrushes
 import com.example.ui.components.GlassGradientButton
@@ -71,6 +78,7 @@ import com.example.ui.components.isLowPerformanceOrReducedMotion
 import com.example.ui.screens.CreationsScreen
 import com.example.ui.screens.DeviceCompatibilityScreen
 import com.example.ui.screens.EmailOtpLoginScreen
+import com.example.ui.screens.LocalModelsScreen
 import com.example.ui.screens.LoginScreen
 import com.example.ui.screens.PhoneOtpLoginScreen
 import com.example.ui.screens.ProfileSettingsScreen
@@ -98,13 +106,18 @@ import kotlinx.serialization.Serializable
 @Serializable data object PlayerRoute
 @Serializable data object LinkPhoneRoute
 @Serializable data object DeviceCompatibilityRoute
+@Serializable data object LocalModelsRoute
 
 @Composable
-fun AppNavigation() {
+fun AppNavigation(
+    pendingOpenJobId: String? = null,
+    onOpenJobHandled: () -> Unit = {}
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
 
+    var guestId by remember { mutableStateOf(GuestSessionManager.getOrCreateGuestId(context)) }
     var firebaseUser by remember { mutableStateOf(Firebase.auth.currentUser) }
     var authStateInitialized by remember { mutableStateOf(Firebase.auth.currentUser != null) }
     var customTokenEmail by remember { mutableStateOf("") }
@@ -112,10 +125,66 @@ fun AppNavigation() {
     var adminDisplayName by remember { mutableStateOf("") }
     var sessionAuthMethod by remember { mutableStateOf("") }
     var sessionErrorNotice by remember { mutableStateOf<String?>(null) }
-    var isGuestMode by remember { mutableStateOf(false) }
+    var showLoginScreen by remember { mutableStateOf(false) }
     var showPhoneLogin by remember { mutableStateOf(false) }
     var showEmailLogin by remember { mutableStateOf(false) }
     var authRefreshTick by remember { mutableStateOf(0) }
+    var pendingMigrationMessage by remember { mutableStateOf<String?>(null) }
+
+    fun migrateGuestDataAfterUpgrade(upgradedUser: FirebaseUser, previousGuestId: String) {
+        scope.launch {
+            val guestStore = GuestProjectStore(context.applicationContext, previousGuestId)
+            val localCreations = guestStore.snapshotCreations()
+            val cachedGuestToken = GuestSessionManager.currentCachedToken()
+            val backendBaseUrl = BuildConfig.VIDEO_BACKEND_URL.trim().trimEnd('/')
+
+            var backendLinkedJobs = 0
+            if (!cachedGuestToken.isNullOrBlank() && backendBaseUrl.isNotEmpty()) {
+                val idToken = runCatching {
+                    upgradedUser.getIdToken(false).await().token.orEmpty()
+                }.getOrDefault("")
+                if (idToken.isNotBlank()) {
+                    GuestSessionManager.linkGuestToUser(
+                        baseUrl = backendBaseUrl,
+                        firebaseIdToken = idToken,
+                        guestSessionToken = cachedGuestToken
+                    ).onSuccess { linkResult ->
+                        backendLinkedJobs = linkResult.transferredJobs
+                    }
+                }
+            }
+
+            var migratedLocalCount = 0
+            var allLocalSucceeded = true
+            if (localCreations.isNotEmpty()) {
+                val db = FirebaseFirestore.getInstance(context.getString(R.string.firestore_database_id))
+                val repo = CreationsRepository(db)
+                for (item in localCreations) {
+                    val saveResult = repo.saveCreation(
+                        item.copy(
+                            id = "",
+                            userId = upgradedUser.uid
+                        )
+                    )
+                    if (saveResult.isSuccess) {
+                        migratedLocalCount += 1
+                    } else {
+                        allLocalSucceeded = false
+                    }
+                }
+            }
+
+            if (allLocalSucceeded && localCreations.isNotEmpty()) {
+                guestStore.clearAfterMigration()
+            }
+            guestId = GuestSessionManager.resetGuestIdentity(context.applicationContext)
+
+            val totalMoved = migratedLocalCount + backendLinkedJobs
+            if (totalMoved > 0) {
+                pendingMigrationMessage = "Account linked · Preserved $totalMoved project(s)"
+            }
+        }
+    }
 
     DisposableEffect(Unit) {
         val listener = FirebaseAuth.AuthStateListener { auth ->
@@ -124,7 +193,7 @@ fun AppNavigation() {
             authStateInitialized = true
             if (current != null) {
                 sessionErrorNotice = null
-                isGuestMode = false
+                showLoginScreen = false
                 showPhoneLogin = false
                 showEmailLogin = false
             } else {
@@ -180,7 +249,8 @@ fun AppNavigation() {
         isAdminSession,
         adminDisplayName,
         sessionAuthMethod,
-        isGuestMode,
+        showLoginScreen,
+        guestId,
         authRefreshTick
     ) {
         val user = firebaseUser
@@ -192,8 +262,8 @@ fun AppNavigation() {
                 authMethod = sessionAuthMethod
             )
             !authStateInitialized -> SessionMode.Loading
-            isGuestMode -> SessionMode.Guest
-            else -> SessionMode.Unauthenticated
+            showLoginScreen -> SessionMode.Unauthenticated
+            else -> SessionMode.Guest(guestId = guestId)
         }
     }
 
@@ -216,15 +286,21 @@ fun AppNavigation() {
             }
 
             SessionMode.Unauthenticated -> {
+                BackHandler(enabled = !showPhoneLogin && !showEmailLogin) {
+                    showLoginScreen = false
+                }
                 when {
                     showPhoneLogin -> {
                         PhoneOtpLoginScreen(
                             isLinkingMode = false,
                             onBack = { showPhoneLogin = false },
                             onAuthSuccess = {
-                                firebaseUser = Firebase.auth.currentUser
-                                isGuestMode = false
+                                val user = Firebase.auth.currentUser
+                                val prevGuestId = guestId
+                                firebaseUser = user
+                                showLoginScreen = false
                                 showPhoneLogin = false
+                                if (user != null) migrateGuestDataAfterUpgrade(user, prevGuestId)
                             }
                         )
                     }
@@ -233,9 +309,12 @@ fun AppNavigation() {
                         EmailOtpLoginScreen(
                             onBack = { showEmailLogin = false },
                             onAuthSuccess = {
-                                firebaseUser = Firebase.auth.currentUser
-                                isGuestMode = false
+                                val user = Firebase.auth.currentUser
+                                val prevGuestId = guestId
+                                firebaseUser = user
+                                showLoginScreen = false
                                 showEmailLogin = false
+                                if (user != null) migrateGuestDataAfterUpgrade(user, prevGuestId)
                             }
                         )
                     }
@@ -244,10 +323,13 @@ fun AppNavigation() {
                         LoginScreen(
                             initialError = sessionErrorNotice,
                             onGoogleAuthSuccess = {
+                                val user = Firebase.auth.currentUser
+                                val prevGuestId = guestId
                                 sessionErrorNotice = null
-                                firebaseUser = Firebase.auth.currentUser
-                                isGuestMode = false
+                                firebaseUser = user
+                                showLoginScreen = false
                                 authRefreshTick += 1
+                                if (user != null) migrateGuestDataAfterUpgrade(user, prevGuestId)
                             },
                             onContinueWithMobile = {
                                 showPhoneLogin = true
@@ -256,12 +338,12 @@ fun AppNavigation() {
                                 showEmailLogin = true
                             },
                             onContinueAsGuest = {
-                                isGuestMode = true
+                                showLoginScreen = false
                             },
                             onAdminAuthSuccess = {
                                 sessionErrorNotice = null
                                 firebaseUser = Firebase.auth.currentUser
-                                isGuestMode = false
+                                showLoginScreen = false
                                 authRefreshTick += 1
                             }
                         )
@@ -271,30 +353,46 @@ fun AppNavigation() {
 
             is SessionMode.Guest, is SessionMode.Authenticated -> {
                 val uid = (sessionMode as? SessionMode.Authenticated)?.uid
-                val sessionKey = uid ?: "guest_preview"
+                val activeGuestId = (sessionMode as? SessionMode.Guest)?.guestId
+                val sessionKey = uid ?: "guest_${activeGuestId.orEmpty()}"
 
                 key(sessionKey) {
                     val studioViewModel: StudioViewModel = viewModel(
                         key = sessionKey,
-                        factory = StudioViewModel.provideFactory(currentUserId = uid)
+                        factory = StudioViewModel.provideFactory(
+                            currentUserId = uid,
+                            guestId = activeGuestId ?: guestId
+                        )
                     )
 
                     MainStudioScaffold(
                         sessionMode = sessionMode,
                         viewModel = studioViewModel,
+                        pendingOpenJobId = pendingOpenJobId,
+                        onOpenJobHandled = onOpenJobHandled,
+                        pendingNotice = pendingMigrationMessage,
+                        onNoticeShown = { pendingMigrationMessage = null },
                         onRefreshAuthProfile = {
                             firebaseUser = Firebase.auth.currentUser
                             authRefreshTick += 1
                         },
+                        onOpenLoginScreen = {
+                            showPhoneLogin = false
+                            showEmailLogin = false
+                            showLoginScreen = true
+                        },
                         onSignInFromGuest = { onSuccess, onError ->
+                            val prevGuestId = guestId
                             onGoogleSignInClicked(
                                 context = context,
                                 credentialManager = credentialManager,
                                 onAuthSuccess = {
+                                    val user = Firebase.auth.currentUser
                                     sessionErrorNotice = null
-                                    firebaseUser = Firebase.auth.currentUser
-                                    isGuestMode = false
+                                    firebaseUser = user
+                                    showLoginScreen = false
                                     authRefreshTick += 1
+                                    if (user != null) migrateGuestDataAfterUpgrade(user, prevGuestId)
                                     onSuccess()
                                 },
                                 onAuthError = onError,
@@ -304,7 +402,7 @@ fun AppNavigation() {
                         },
                         onSignOut = {
                             if (sessionMode is SessionMode.Guest) {
-                                isGuestMode = false
+                                showLoginScreen = true
                             } else {
                                 val wasAdmin = (sessionMode as? SessionMode.Authenticated)?.isAdmin == true
                                 scope.launch {
@@ -319,7 +417,7 @@ fun AppNavigation() {
                                             isAdminSession = false
                                             adminDisplayName = ""
                                             sessionAuthMethod = ""
-                                            isGuestMode = false
+                                            showLoginScreen = false
                                             showPhoneLogin = false
                                             showEmailLogin = false
                                         }
@@ -338,7 +436,12 @@ fun AppNavigation() {
 private fun MainStudioScaffold(
     sessionMode: SessionMode,
     viewModel: StudioViewModel,
+    pendingOpenJobId: String?,
+    onOpenJobHandled: () -> Unit,
+    pendingNotice: String?,
+    onNoticeShown: () -> Unit,
     onRefreshAuthProfile: () -> Unit,
+    onOpenLoginScreen: () -> Unit,
     onSignInFromGuest: (onSuccess: () -> Unit, onError: (String) -> Unit) -> Unit,
     onSignOut: () -> Unit
 ) {
@@ -349,11 +452,32 @@ private fun MainStudioScaffold(
 
     val workspace by viewModel.workspace.collectAsStateWithLifecycle()
     val generationState by viewModel.generationState.collectAsStateWithLifecycle()
+    val showGenerationOverlay by viewModel.showGenerationOverlay.collectAsStateWithLifecycle()
     val creationsState by viewModel.creationsState.collectAsStateWithLifecycle()
     val jobsState by viewModel.jobsState.collectAsStateWithLifecycle()
     val guestPrompt by viewModel.guestPrompt.collectAsStateWithLifecycle()
     val activePreview by viewModel.activePreviewCreation.collectAsStateWithLifecycle()
     val actionMessage by viewModel.actionMessage.collectAsStateWithLifecycle()
+
+    LaunchedEffect(pendingOpenJobId, creationsState) {
+        val jobId = pendingOpenJobId
+        if (!jobId.isNullOrBlank()) {
+            if (viewModel.openCreationByJobId(jobId)) {
+                onOpenJobHandled()
+                navController.navigate(PlayerRoute)
+            } else if (creationsState is com.example.ui.viewmodel.CreationsUiState.Success) {
+                onOpenJobHandled()
+                navController.navigate(CreationsRoute)
+            }
+        }
+    }
+
+    LaunchedEffect(pendingNotice) {
+        if (!pendingNotice.isNullOrBlank()) {
+            snackbarHostState.showSnackbar(pendingNotice)
+            onNoticeShown()
+        }
+    }
 
     LaunchedEffect(actionMessage) {
         val msg = actionMessage
@@ -477,10 +601,12 @@ private fun MainStudioScaffold(
                         sessionMode = sessionMode,
                         workspace = workspace,
                         generationState = generationState,
+                        showGenerationOverlay = showGenerationOverlay,
                         onNavigateToPreview = { navController.navigate(PlayerRoute) },
                         onOpenCreations = { navController.navigate(CreationsRoute) },
                         onOpenSettings = { navController.navigate(ProfileRoute) },
-                        onOpenProfile = { navController.navigate(ProfileRoute) }
+                        onOpenProfile = { navController.navigate(ProfileRoute) },
+                        onOpenLocalModels = { navController.navigate(LocalModelsRoute) }
                     )
                 }
 
@@ -496,6 +622,14 @@ private fun MainStudioScaffold(
                         onRequestSignIn = { feature -> viewModel.requestGuestPrompt(feature) },
                         onGoToCreate = {
                             navController.popBackStack(WorkspaceRoute, inclusive = false)
+                        },
+                        guestId = (sessionMode as? SessionMode.Guest)?.guestId,
+                        onUpgradeToGoogle = {
+                            onSignInFromGuest({}, { msg ->
+                                if (msg.isNotBlank()) {
+                                    snackScope.launch { snackbarHostState.showSnackbar(msg) }
+                                }
+                            })
                         }
                     )
                 }
@@ -510,6 +644,7 @@ private fun MainStudioScaffold(
                         onSelectEngine = viewModel::selectEngine,
                         onLinkPhoneClick = { navController.navigate(LinkPhoneRoute) },
                         onOpenDeviceCompatibility = { navController.navigate(DeviceCompatibilityRoute) },
+                        onOpenLocalModels = { navController.navigate(LocalModelsRoute) },
                         onSignInClick = {
                             onSignInFromGuest({}, { msg ->
                                 if (msg.isNotBlank()) {
@@ -517,7 +652,20 @@ private fun MainStudioScaffold(
                                 }
                             })
                         },
-                        onSignOutClick = onSignOut
+                        onSignOutClick = onSignOut,
+                        onOpenLoginScreen = onOpenLoginScreen,
+                        onRetryJob = { job ->
+                            navController.popBackStack(WorkspaceRoute, inclusive = false)
+                            viewModel.retryJob(context, job) {
+                                navController.navigate(PlayerRoute)
+                            }
+                        }
+                    )
+                }
+
+                composable<LocalModelsRoute> {
+                    LocalModelsScreen(
+                        onBack = { navController.popBackStack() }
                     )
                 }
 

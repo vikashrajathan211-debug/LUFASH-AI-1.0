@@ -117,6 +117,45 @@ export class FileUploadManager {
       base64: bytes.toString("base64"),
     };
   }
+
+  async transferUploadsToUser({ fromUserId, toUserId }) {
+    assertSafeId(fromUserId, "fromUserId");
+    assertSafeId(toUserId, "toUserId");
+    if (fromUserId === toUserId) return 0;
+
+    const fromDir = path.resolve(this.storageRoot, fromUserId, "inputs");
+    const toDir = path.resolve(this.storageRoot, toUserId, "inputs");
+    let movedCount = 0;
+
+    for (const [uploadId, record] of this.uploadIndex.entries()) {
+      if (record.userId !== fromUserId) continue;
+      const sourcePath = path.resolve(record.privatePath);
+      if (!sourcePath.startsWith(fromDir + path.sep)) continue;
+      const fileName = path.basename(sourcePath);
+      const destPath = path.resolve(toDir, fileName);
+      if (!destPath.startsWith(toDir + path.sep)) continue;
+
+      try {
+        await fs.mkdir(toDir, { recursive: true });
+        await fs.rename(sourcePath, destPath);
+      } catch (err) {
+        if (err?.code === "EXDEV") {
+          const data = await fs.readFile(sourcePath);
+          await fs.writeFile(destPath, data, { mode: 0o600 });
+          await fs.unlink(sourcePath);
+        } else if (err?.code !== "ENOENT") {
+          throw err;
+        }
+      }
+      this.uploadIndex.set(uploadId, {
+        ...record,
+        userId: toUserId,
+        privatePath: destPath,
+      });
+      movedCount += 1;
+    }
+    return movedCount;
+  }
 }
 
 function assertSafeId(value, label) {

@@ -65,6 +65,44 @@ export class VideoOutputManager {
       filename: `${job.jobId}.mp4`,
     };
   }
+
+  async transferVideoOutputToUser({ fromUserId, toUserId, job }) {
+    assertSafeId(fromUserId, "fromUserId");
+    assertSafeId(toUserId, "toUserId");
+    if (!job?.videoOutputPath || fromUserId === toUserId) {
+      return { videoOutputPath: job?.videoOutputPath || null, videoOutputRef: job?.videoOutputRef || null };
+    }
+    const fromDir = path.resolve(this.storageRoot, fromUserId, "outputs");
+    const toDir = path.resolve(this.storageRoot, toUserId, "outputs");
+    const sourcePath = path.resolve(job.videoOutputPath);
+    if (!sourcePath.startsWith(fromDir + path.sep)) {
+      throw new ForbiddenError("Invalid source video path during migration.");
+    }
+    const destPath = path.resolve(toDir, `${job.jobId}.mp4`);
+    if (!destPath.startsWith(toDir + path.sep)) {
+      throw new ForbiddenError("Invalid destination video path during migration.");
+    }
+
+    await fs.mkdir(toDir, { recursive: true });
+    try {
+      await fs.rename(sourcePath, destPath);
+    } catch (err) {
+      if (err?.code === "EXDEV") {
+        const data = await fs.readFile(sourcePath);
+        await fs.writeFile(destPath, data, { mode: 0o600 });
+        await fs.unlink(sourcePath);
+      } else if (err?.code !== "ENOENT") {
+        throw err;
+      } else {
+        return { videoOutputPath: null, videoOutputRef: null };
+      }
+    }
+
+    return {
+      videoOutputPath: destPath,
+      videoOutputRef: `private://users/${toUserId}/outputs/${job.jobId}.mp4`,
+    };
+  }
 }
 
 function assertSafeId(value, label) {

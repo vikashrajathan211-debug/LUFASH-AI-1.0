@@ -89,7 +89,9 @@ data class BackendJobSnapshot(
     val videoPath: String?,
     val errorCode: String?,
     val errorMessage: String?,
-    val estimatedRemainingSeconds: Int? = null
+    val estimatedRemainingSeconds: Int? = null,
+    val progressPercent: Int? = null,
+    val stage: String? = null
 )
 
 class FileUploadManager(
@@ -347,6 +349,50 @@ class VideoGenerationApi(
         }
     }
 
+    suspend fun retryJob(
+        baseUrl: String,
+        idToken: String,
+        jobId: String
+    ): BackendJobSnapshot = withContext(Dispatchers.IO) {
+        val req = Request.Builder()
+            .url("$baseUrl/api/v1/videos/jobs/$jobId/retry")
+            .addHeader("Authorization", "Bearer $idToken")
+            .post("{}".toRequestBody(JSON_MEDIA_TYPE))
+            .build()
+
+        client.newCall(req).execute().use { res ->
+            val str = res.body?.string().orEmpty()
+            if (!res.isSuccessful) {
+                throw BackendApiException.fromResponse(res.code, str)
+            }
+            parseJobSnapshot(JSONObject(str))
+        }
+    }
+
+    suspend fun listHistory(
+        baseUrl: String,
+        idToken: String
+    ): List<BackendJobSnapshot> = withContext(Dispatchers.IO) {
+        val req = Request.Builder()
+            .url("$baseUrl/api/v1/videos/history")
+            .addHeader("Authorization", "Bearer $idToken")
+            .get()
+            .build()
+
+        client.newCall(req).execute().use { res ->
+            val str = res.body?.string().orEmpty()
+            if (!res.isSuccessful) {
+                throw BackendApiException.fromResponse(res.code, str)
+            }
+            val arr = JSONObject(str).optJSONArray("items") ?: JSONArray()
+            buildList {
+                for (i in 0 until arr.length()) {
+                    arr.optJSONObject(i)?.let { add(parseJobSnapshot(it)) }
+                }
+            }
+        }
+    }
+
     suspend fun downloadCompletedVideo(
         context: Context,
         baseUrl: String,
@@ -383,13 +429,24 @@ class VideoGenerationApi(
                 json.optInt("estimated_seconds", -1)
             else -> -1
         }
+        val rawProgress = when {
+            json.has("progressPercent") && !json.isNull("progressPercent") ->
+                json.optInt("progressPercent", -1)
+            json.has("progress") && !json.isNull("progress") ->
+                json.optInt("progress", -1)
+            else -> -1
+        }
+        val rawStage = json.optString("stage", "").trim().uppercase()
+            .takeIf { it in setOf("PROCESSING", "RENDERING", "FINALIZING", "COMPLETED", "FAILED") }
         return BackendJobSnapshot(
             jobId = json.optString("jobId", ""),
             status = JobStatus.safeValueOf(json.optString("status", JobStatus.WAITING.name)),
             videoPath = json.optString("videoUrl", "").takeIf { it.isNotBlank() && it != "null" },
             errorCode = errObj?.optString("code"),
             errorMessage = errObj?.optString("message"),
-            estimatedRemainingSeconds = rawEta.takeIf { it >= 0 }
+            estimatedRemainingSeconds = rawEta.takeIf { it >= 0 },
+            progressPercent = rawProgress.takeIf { it in 0..100 },
+            stage = rawStage
         )
     }
 

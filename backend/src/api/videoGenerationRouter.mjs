@@ -8,6 +8,9 @@ export function createVideoGenerationHandler({
   authRateLimiter,
   emailOtpManager,
   adminPinManager,
+  guestSessionManager = null,
+  guestRateLimiter = null,
+  allowGuestGeneration = true,
   requestManager,
   fileUploadManager,
   jobQueueManager,
@@ -24,6 +27,14 @@ export function createVideoGenerationHandler({
   const activePinVersion = adminPinManager && adminPinManager.isConfigured()
     ? adminPinManager.getPinClaimVersion()
     : "";
+
+  const verifyAnyToken = async (token) => {
+    if (guestSessionManager && guestSessionManager.isGuestToken(token)) {
+      return guestSessionManager.verifyGuestToken(token);
+    }
+    return verifyToken(token);
+  };
+
   return async function handleRequest(req, res) {
     try {
       const url = new URL(req.url || "/", "http://localhost");
@@ -34,9 +45,20 @@ export function createVideoGenerationHandler({
         return sendJson(res, 200, {
           status: "ok",
           model: modelAdapter.modelInfo,
+          guestModeEnabled: Boolean(guestSessionManager && allowGuestGeneration),
           emailOtpConfigured: emailOtpManager ? emailOtpManager.isConfigured() : false,
           adminPinConfigured: adminPinManager ? adminPinManager.isConfigured() : false,
         });
+      }
+
+      if (method === "POST" && pathname === "/api/v1/auth/guest/session" && guestSessionManager) {
+        const clientKey = extractClientKey(req);
+        if (authRateLimiter) authRateLimiter.check(`guest_session:${clientKey}`);
+        const body = await readJsonBody(req, 16 * 1024);
+        const session = guestSessionManager.createOrRefreshSession({
+          requestedGuestId: body.guestId || "",
+        });
+        return sendJson(res, 200, session);
       }
 
       if (method === "POST" && pathname === "/api/v1/auth/email/send-otp" && emailOtpManager) {
@@ -88,7 +110,43 @@ export function createVideoGenerationHandler({
         ? (sid) => adminPinManager.isSessionRevoked(sid)
         : null;
 
-      const authUser = await authenticateRequest(req, { verifyToken, rateLimiter, isSessionRevoked });
+      const authUser = await authenticateRequest(req, {
+        verifyToken: verifyAnyToken,
+        rateLimiter,
+        isSessionRevoked,
+      });
+
+      if (authUser.isGuest && guestRateLimiter) {
+        const clientKey = extractClientKey(req);
+        guestRateLimiter.check(`guest:${authUser.uid}:${clientKey}`);
+      }
+
+      if (method === "POST" && pathname === "/api/v1/auth/guest/link" && guestSessionManager) {
+        if (authUser.isGuest) {
+          throw new ForbiddenError("Sign in with Google before linking a guest session.");
+        }
+        const body = await readJsonBody(req, 16 * 1024);
+        const rawGuestToken = String(
+          body.guestSessionToken || req.headers?.["x-guest-token"] || ""
+        ).trim();
+        const guestClaims = guestSessionManager.verifyGuestToken(rawGuestToken);
+        const movedUploads = await fileUploadManager.transferUploadsToUser({
+          fromUserId: guestClaims.uid,
+          toUserId: authUser.uid,
+        });
+        const movedJobs = await jobQueueManager.transferJobsToUser({
+          fromUserId: guestClaims.uid,
+          toUserId: authUser.uid,
+        });
+        guestSessionManager.markGuestLinked(guestClaims.uid, authUser.uid);
+        return sendJson(res, 200, {
+          ok: true,
+          guestId: guestClaims.uid,
+          userId: authUser.uid,
+          transferredJobs: movedJobs,
+          transferredUploads: movedUploads,
+        });
+      }
 
       if (method === "POST" && pathname === "/api/v1/auth/admin/logout") {
         if (adminPinManager && authUser.sessionId) {
@@ -98,13 +156,15 @@ export function createVideoGenerationHandler({
       }
 
       if (method === "GET" && pathname === "/api/v1/me") {
-        const owner = isOwnerUser(authUser, { ownerPhone, ownerEmail, activePinVersion, isSessionRevoked });
+        const owner = !authUser.isGuest && isOwnerUser(authUser, { ownerPhone, ownerEmail, activePinVersion, isSessionRevoked });
         return sendJson(res, 200, {
-          role: owner ? "owner" : "user",
+          uid: authUser.uid,
+          role: authUser.isGuest ? "guest" : owner ? "owner" : "user",
+          isGuest: Boolean(authUser.isGuest),
           isAdmin: owner,
           adminName: owner && authUser.adminName ? authUser.adminName : "",
           authMethod: authUser.ownerAuth || (Array.isArray(authUser.signInProviders) ? authUser.signInProviders[0] || "" : ""),
-          canGenerate: hasOwnerConfig ? owner : true,
+          canGenerate: authUser.isGuest ? Boolean(allowGuestGeneration) : hasOwnerConfig ? owner : true,
         });
       }
 
@@ -121,7 +181,14 @@ export function createVideoGenerationHandler({
       }
 
       if (method === "POST" && pathname === "/api/v1/videos/generate") {
-        if (hasOwnerConfig && !isOwnerUser(authUser, { ownerPhone, ownerEmail, activePinVersion, isSessionRevoked })) {
+        if (authUser.isGuest) {
+          if (!allowGuestGeneration) {
+            throw new ForbiddenError("Guest video generation is currently disabled.");
+          }
+        } else if (
+          hasOwnerConfig &&
+          !isOwnerUser(authUser, { ownerPhone, ownerEmail, activePinVersion, isSessionRevoked })
+        ) {
           throw new ForbiddenError("Not authorised to generate videos.");
         }
         const body = await readJsonBody(req);
@@ -133,6 +200,23 @@ export function createVideoGenerationHandler({
       if (method === "GET" && pathname === "/api/v1/videos/history") {
         const history = await jobQueueManager.listHistoryForUser({ userId: authUser.uid });
         return sendJson(res, 200, { items: history });
+      }
+
+      const jobRetryMatch = pathname.match(/^\/api\/v1\/videos\/jobs\/([a-zA-Z0-9_-]+)\/retry$/);
+      if (method === "POST" && jobRetryMatch) {
+        if (authUser.isGuest) {
+          if (!allowGuestGeneration) {
+            throw new ForbiddenError("Guest video generation is currently disabled.");
+          }
+        } else if (
+          hasOwnerConfig &&
+          !isOwnerUser(authUser, { ownerPhone, ownerEmail, activePinVersion, isSessionRevoked })
+        ) {
+          throw new ForbiddenError("Not authorised to generate videos.");
+        }
+        const jobId = jobRetryMatch[1];
+        const retried = await jobQueueManager.retryJobForUser({ userId: authUser.uid, jobId });
+        return sendJson(res, 202, sanitizeJobResponse(retried));
       }
 
       const jobVideoMatch = pathname.match(/^\/api\/v1\/videos\/jobs\/([a-zA-Z0-9_-]+)\/video$/);

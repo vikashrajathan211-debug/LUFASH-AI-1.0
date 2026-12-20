@@ -2,6 +2,7 @@ package com.example.data.ai
 
 import android.content.Context
 import android.util.Log
+import com.example.data.auth.GuestSessionManager
 import com.example.data.backend.FileUploadManager
 import com.example.data.backend.GenerationErrorHandler
 import com.example.data.backend.GenerationRequestManager
@@ -45,10 +46,13 @@ data class EngineInfo(
     val description: String,
     val isConfigured: Boolean,
     val supportedResolutions: List<VideoResolution> = listOf(
+        VideoResolution.RES_480P,
         VideoResolution.RES_720P,
         VideoResolution.RES_1080P
     ),
-    val maxReferenceImages: Int = LufashPrivateVideoEngine.MAX_REFERENCE_IMAGES
+    val maxReferenceImages: Int = LufashPrivateVideoEngine.MAX_REFERENCE_IMAGES,
+    val isOnDevice: Boolean = false,
+    val supportsOffline: Boolean = false
 )
 
 interface VideoGenerationEngine {
@@ -60,7 +64,8 @@ interface VideoGenerationEngine {
         onOperationStarted: suspend (operationName: String) -> Unit,
         onProgress: suspend (progress: Int, statusMessage: String) -> Unit,
         onEstimatedSecondsChanged: suspend (estimatedSeconds: Int?) -> Unit = {},
-        onReferenceStatusChanged: suspend (refId: String, status: com.example.data.model.ReferenceUploadStatus, error: String?) -> Unit = { _, _, _ -> }
+        onReferenceStatusChanged: suspend (refId: String, status: com.example.data.model.ReferenceUploadStatus, error: String?) -> Unit = { _, _, _ -> },
+        onTelemetryChanged: suspend (stage: String, progressPercent: Int?, etaSeconds: Int?) -> Unit = { _, _, _ -> }
     ): EngineGenerationResult
 }
 
@@ -83,11 +88,13 @@ class LufashPrivateVideoEngine(
     override val info: EngineInfo
         get() = EngineInfo(
             id = ENGINE_ID,
-            displayName = "Lufash 1.0",
-            description = "Connects to your Lufash 1.0 private video generation backend",
+            displayName = "Lufash 1.0 (Optional Cloud)",
+            description = "Optional remote GPU server backend · Requires VIDEO_BACKEND_URL",
             isConfigured = api.isBackendConfigured,
             supportedResolutions = listOf(VideoResolution.RES_720P, VideoResolution.RES_1080P),
-            maxReferenceImages = MAX_REFERENCE_IMAGES
+            maxReferenceImages = MAX_REFERENCE_IMAGES,
+            isOnDevice = false,
+            supportsOffline = false
         )
 
     override suspend fun generateVideo(
@@ -96,7 +103,8 @@ class LufashPrivateVideoEngine(
         onOperationStarted: suspend (operationName: String) -> Unit,
         onProgress: suspend (progress: Int, statusMessage: String) -> Unit,
         onEstimatedSecondsChanged: suspend (estimatedSeconds: Int?) -> Unit,
-        onReferenceStatusChanged: suspend (refId: String, status: com.example.data.model.ReferenceUploadStatus, error: String?) -> Unit
+        onReferenceStatusChanged: suspend (refId: String, status: com.example.data.model.ReferenceUploadStatus, error: String?) -> Unit,
+        onTelemetryChanged: suspend (stage: String, progressPercent: Int?, etaSeconds: Int?) -> Unit
     ): EngineGenerationResult {
         if (!api.isBackendConfigured) {
             return EngineGenerationResult.ConfigurationRequired(
@@ -113,10 +121,16 @@ class LufashPrivateVideoEngine(
                 )
             }
 
+            // Use Firebase ID token for signed-in users, or a server-signed Guest Session token in Guest Mode.
             val idToken = Firebase.auth.currentUser?.getIdToken(false)?.await()?.token
-                ?: return EngineGenerationResult.Failure("Authenticated account required for Lufash 1.0 backend.")
+                ?.takeIf { it.isNotBlank() }
+                ?: run {
+                    onProgress(8, "Creating secure guest session...")
+                    GuestSessionManager.ensureGuestSessionToken(context, backendUrl).token
+                }
 
             onProgress(10, "Validating & uploading private frames...")
+            onTelemetryChanged("PROCESSING", null, null)
             val firstUploadId = request.firstFrameUri?.takeIf { it.isNotBlank() }?.let { uri ->
                 fileUploadManager.validateAndUploadImage(
                     context = context,
@@ -173,6 +187,11 @@ class LufashPrivateVideoEngine(
             val createdJob = api.submitGeneration(backendUrl, idToken, structuredPayload)
             onOperationStarted(createdJob.jobId)
             onEstimatedSecondsChanged(createdJob.estimatedRemainingSeconds)
+            onTelemetryChanged(
+                createdJob.stage ?: if (createdJob.status == JobStatus.PROCESSING) "RENDERING" else "PROCESSING",
+                createdJob.progressPercent,
+                createdJob.estimatedRemainingSeconds
+            )
 
             var completedSnapshot = createdJob
             if (createdJob.status != JobStatus.COMPLETED) {
@@ -181,11 +200,24 @@ class LufashPrivateVideoEngine(
                     delay(5_000L)
                     val snapshot = api.getJobStatus(backendUrl, idToken, createdJob.jobId)
                     onEstimatedSecondsChanged(snapshot.estimatedRemainingSeconds)
-                    val pct = statusManager.progressForStatus(snapshot.status, attempt)
+                    val reportedStage = snapshot.stage
+                        ?: when (snapshot.status) {
+                            JobStatus.COMPLETED -> "COMPLETED"
+                            JobStatus.FAILED -> "FAILED"
+                            JobStatus.PROCESSING -> "RENDERING"
+                            else -> "PROCESSING"
+                        }
+                    onTelemetryChanged(
+                        reportedStage,
+                        snapshot.progressPercent,
+                        snapshot.estimatedRemainingSeconds
+                    )
+                    val pct = snapshot.progressPercent ?: statusManager.progressForStatus(snapshot.status, attempt)
                     onProgress(pct, "Lufash 1.0 status: ${snapshot.status.displayLabel}")
 
                     if (snapshot.status == JobStatus.FAILED) {
                         onEstimatedSecondsChanged(null)
+                        onTelemetryChanged("FAILED", null, null)
                         return EngineGenerationResult.Failure(
                             message = snapshot.errorMessage ?: "Lufash 1.0 generation failed.",
                             operationName = createdJob.jobId
@@ -193,6 +225,7 @@ class LufashPrivateVideoEngine(
                     }
                     if (snapshot.status == JobStatus.COMPLETED) {
                         onEstimatedSecondsChanged(0)
+                        onTelemetryChanged("FINALIZING", snapshot.progressPercent ?: 95, 0)
                         completedSnapshot = snapshot
                         break
                     }
@@ -207,6 +240,7 @@ class LufashPrivateVideoEngine(
                 )
             }
 
+            onTelemetryChanged("FINALIZING", null, 0)
             onProgress(92, "Downloading private video output...")
             val savedFile = outputManager.fetchPrivateOutput(
                 context = context,
@@ -215,6 +249,7 @@ class LufashPrivateVideoEngine(
                 videoPath = videoPath
             )
 
+            onTelemetryChanged("COMPLETED", 100, 0)
             onProgress(100, "Render complete")
             EngineGenerationResult.Success(
                 localVideoFile = savedFile,
@@ -238,6 +273,7 @@ class LufashPrivateVideoEngine(
 
 class VideoEngineRegistry(
     private val engines: List<VideoGenerationEngine> = listOf(
+        com.example.data.local.LufashOnDeviceVideoEngine(),
         LufashPrivateVideoEngine()
     )
 ) {

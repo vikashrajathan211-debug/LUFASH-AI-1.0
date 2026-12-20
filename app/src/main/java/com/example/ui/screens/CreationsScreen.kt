@@ -85,7 +85,9 @@ fun CreationsScreen(
     onBack: () -> Unit,
     onOpenPreview: (VideoCreation) -> Unit,
     onRequestSignIn: (String) -> Unit,
-    onGoToCreate: () -> Unit
+    onGoToCreate: () -> Unit,
+    guestId: String? = null,
+    onUpgradeToGoogle: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     var pendingDelete by remember { mutableStateOf<VideoCreation?>(null) }
@@ -293,6 +295,49 @@ fun CreationsScreen(
             }
 
             is CreationsUiState.Success -> {
+                if (!guestId.isNullOrBlank()) {
+                    item {
+                        GlassCard(
+                            shape = RoundedCornerShape(18.dp),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+                            elevation = 8.dp
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(end = 8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = "Guest Library · ${com.example.data.auth.GuestSessionManager.formatShortGuestId(guestId)}",
+                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                        color = TextPrimary
+                                    )
+                                    Text(
+                                        text = "Saved on this device. Connect Google anytime to back up.",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = TextSecondary
+                                    )
+                                }
+                                if (onUpgradeToGoogle != null) {
+                                    TextButton(
+                                        onClick = onUpgradeToGoogle,
+                                        modifier = Modifier
+                                            .height(48.dp)
+                                            .testTag("creations_backup_google_button")
+                                    ) {
+                                        Text("Back Up", color = AccentViolet, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
                 val items = creationsState.items
                 if (items.isEmpty()) {
                     item {

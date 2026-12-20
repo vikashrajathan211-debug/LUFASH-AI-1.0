@@ -210,7 +210,9 @@ class CreationsRepository(
 
     fun resolveLocalVideoFile(context: Context, localFileName: String): File? {
         if (localFileName.isBlank()) return null
-        val file = File(File(context.filesDir, "videos"), localFileName)
+        val root = File(context.filesDir, "videos").canonicalFile
+        val file = File(root, localFileName).canonicalFile
+        if (!file.path.startsWith(root.path + File.separator) && file != root) return null
         return if (file.exists() && file.length() > 0L) file else null
     }
 
