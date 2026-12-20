@@ -153,4 +153,38 @@ class LufashAiDirectorTest {
         assertFalse(unknownPlan.capabilityCheck.isCompatible)
         assertTrue(unknownPlan.capabilityCheck.unsupportedReasons.any { it.contains("not registered") })
     }
+
+    @Test
+    fun `experimental mode states and low-resource crash guards report truthfully`() {
+        assertEquals("FULLY COMPATIBLE", com.example.data.local.CompatibilityVerdict.COMPATIBLE.label)
+        assertEquals("LIMITED COMPATIBILITY", com.example.data.local.CompatibilityVerdict.PARTIALLY_COMPATIBLE.label)
+        assertEquals(
+            "EXPERIMENTAL — NOT OFFICIALLY COMPATIBLE",
+            com.example.data.local.CompatibilityVerdict.NOT_COMPATIBLE.label
+        )
+
+        val safeProfile = com.example.data.local.MobileDeviceCapabilityScanner.buildLowResourceProfile(
+            tier = com.example.data.local.DeviceCapabilityTier.LOW,
+            vulkanSupported = false,
+            availableRamBytes = 400L * 1024L * 1024L,
+            lowRamDevice = true,
+            thermalStateLabel = "Nominal"
+        )
+        assertEquals(VideoResolution.RES_480P, safeProfile.targetResolution)
+        assertEquals(12, safeProfile.targetFps)
+        assertEquals(1, safeProfile.batchSize)
+        assertTrue(safeProfile.lowMemoryRisk)
+        assertTrue(safeProfile.thermalSafe)
+        assertTrue(safeProfile.honestyNote.contains("cannot make an unsupported or unbundled"))
+
+        val criticalThermal = com.example.data.local.MobileDeviceCapabilityScanner.buildLowResourceProfile(
+            tier = com.example.data.local.DeviceCapabilityTier.MEDIUM,
+            vulkanSupported = true,
+            availableRamBytes = 3L * 1024L * 1024L * 1024L,
+            lowRamDevice = false,
+            thermalStateLabel = "Critical"
+        )
+        assertFalse(criticalThermal.thermalSafe)
+        assertNotNull(criticalThermal.thermalWarning)
+    }
 }

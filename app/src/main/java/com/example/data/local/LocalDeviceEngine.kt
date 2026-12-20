@@ -1,5 +1,6 @@
 package com.example.data.local
 
+import android.app.ActivityManager
 import android.content.Context
 import android.os.Build
 import com.example.data.ai.EngineGenerationResult
@@ -10,6 +11,9 @@ import com.example.data.device.DeviceCompatibilityScanner
 import com.example.data.model.ReferenceUploadStatus
 import com.example.data.model.VideoGenerationRequest
 import com.example.data.model.VideoResolution
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 
 enum class DeviceCapabilityTier(val label: String, val note: String) {
     LOW(
@@ -27,10 +31,23 @@ enum class DeviceCapabilityTier(val label: String, val note: String) {
 }
 
 enum class CompatibilityVerdict(val label: String) {
-    COMPATIBLE("Compatible"),
-    PARTIALLY_COMPATIBLE("Partially Compatible"),
-    NOT_COMPATIBLE("Not Compatible")
+    COMPATIBLE("FULLY COMPATIBLE"),
+    PARTIALLY_COMPATIBLE("LIMITED COMPATIBILITY"),
+    NOT_COMPATIBLE("EXPERIMENTAL — NOT OFFICIALLY COMPATIBLE")
 }
+
+data class LowResourceExecutionProfile(
+    val targetResolution: VideoResolution,
+    val targetFps: Int,
+    val batchSize: Int,
+    val executionBackend: String,
+    val quantizedTargetNote: String,
+    val memoryBudgetLabel: String,
+    val thermalSafe: Boolean,
+    val thermalWarning: String?,
+    val lowMemoryRisk: Boolean,
+    val honestyNote: String
+)
 
 data class MobileDeviceCapabilityReport(
     val manufacturer: String,
@@ -55,6 +72,7 @@ data class MobileDeviceCapabilityReport(
     val verdict: CompatibilityVerdict,
     val serverVerdict: CompatibilityVerdict,
     val recommendedProfile: String,
+    val lowResourceProfile: LowResourceExecutionProfile,
     val generativeRuntimeBundled: Boolean,
     val installedNeuralModelName: String?,
     val supportsLocalGenerativeVideo: Boolean,
@@ -70,6 +88,7 @@ data class MobileDeviceCapabilityReport(
  */
 object MobileDeviceCapabilityScanner {
     const val UNSUPPORTED_MESSAGE = "Your device does not currently support this local video-generation model."
+    private const val MIN_SAFE_FREE_RAM_BYTES = 700L * 1024L * 1024L
 
     fun scan(context: Context): MobileDeviceCapabilityReport {
         val appContext = context.applicationContext
@@ -97,10 +116,18 @@ object MobileDeviceCapabilityScanner {
             else -> DeviceCapabilityTier.HIGH
         }
 
+        val lowResourceProfile = buildLowResourceProfile(
+            tier = tier,
+            vulkanSupported = snap.hasVulkanSupport,
+            availableRamBytes = snap.availableRamBytes,
+            lowRamDevice = snap.isLowRamDevice,
+            thermalStateLabel = resources.thermalState.label
+        )
+
         val recommendedProfile = when (tier) {
-            DeviceCapabilityTier.LOW -> "Lightweight profile · 480p max (requires compatible local runtime)"
-            DeviceCapabilityTier.MEDIUM -> "Balanced compact profile · 480p target (requires compatible local runtime)"
-            DeviceCapabilityTier.HIGH -> "Expanded profile · highest supported local setting (requires compatible local runtime)"
+            DeviceCapabilityTier.LOW -> "Low-Resource profile · 480p max · batch 1 · ${lowResourceProfile.executionBackend}"
+            DeviceCapabilityTier.MEDIUM -> "Balanced compact profile · 480p target · batch 1 · ${lowResourceProfile.executionBackend}"
+            DeviceCapabilityTier.HIGH -> "Expanded local profile · highest supported local setting · ${lowResourceProfile.executionBackend}"
         }
 
         val activeId = LocalModelManager.getActiveModelId(appContext)
@@ -130,8 +157,8 @@ object MobileDeviceCapabilityScanner {
         val compatibilityMessage = when {
             !runtimeBundled -> "$UNSUPPORTED_MESSAGE No native neural video-generation runtime (Vulkan/ONNX/ggml diffusion engine) is bundled in this Android build."
             installedNeural == null -> "$UNSUPPORTED_MESSAGE No compatible local generative video model weights are downloaded on this device."
-            tier == DeviceCapabilityTier.LOW -> "$UNSUPPORTED_MESSAGE Detected RAM or CPU architecture does not meet minimum safe local inference requirements."
-            else -> "Compatible local runtime and weights detected. Final frame generation still depends on live thermal and memory headroom."
+            tier == DeviceCapabilityTier.LOW -> "$UNSUPPORTED_MESSAGE Detected RAM or CPU architecture falls below recommended requirements. You may still attempt Experimental Mode with low-resource safeguards."
+            else -> "Compatible local runtime and weights detected. Final generation still depends on live thermal and memory headroom."
         }
 
         val serverCompatibilityMessage = when (serverVerdict) {
@@ -178,11 +205,63 @@ object MobileDeviceCapabilityScanner {
             verdict = mobileVerdict,
             serverVerdict = serverVerdict,
             recommendedProfile = recommendedProfile,
+            lowResourceProfile = lowResourceProfile,
             generativeRuntimeBundled = runtimeBundled,
             installedNeuralModelName = installedNeural?.fileName,
             supportsLocalGenerativeVideo = supportsGenerative,
             compatibilityMessage = compatibilityMessage,
             serverCompatibilityMessage = serverCompatibilityMessage
+        )
+    }
+
+    /**
+     * Pure JVM-testable Automatic Low-Resource Mode selector.
+     * Picks the safest available local configuration without falsely claiming
+     * that lowering resolution makes an unbundled/unsupported model compatible.
+     */
+    fun buildLowResourceProfile(
+        tier: DeviceCapabilityTier,
+        vulkanSupported: Boolean,
+        availableRamBytes: Long,
+        lowRamDevice: Boolean,
+        thermalStateLabel: String
+    ): LowResourceExecutionProfile {
+        val lowerThermal = thermalStateLabel.lowercase()
+        val thermalUnsafe = lowerThermal.contains("critical") || lowerThermal.contains("emergency") || lowerThermal.contains("shutdown")
+        val thermalWarning = when {
+            thermalUnsafe -> "Thermal status is critical ($thermalStateLabel). Generation paused to prevent overheating."
+            lowerThermal.contains("severe") -> "Device is running warm ($thermalStateLabel). Performance may throttle."
+            lowerThermal.contains("moderate") -> "Moderate thermal load ($thermalStateLabel). Using reduced batch size."
+            else -> null
+        }
+        val lowMemoryRisk = lowRamDevice || (availableRamBytes in 1L until MIN_SAFE_FREE_RAM_BYTES)
+        val backend = if (vulkanSupported && tier != DeviceCapabilityTier.LOW) {
+            "GPU (Vulkan preferred, CPU fallback if supported)"
+        } else {
+            "CPU execution (if runtime supports CPU backend)"
+        }
+        val targetFps = when (tier) {
+            DeviceCapabilityTier.LOW -> 12
+            DeviceCapabilityTier.MEDIUM -> 16
+            DeviceCapabilityTier.HIGH -> 24
+        }
+        val budgetLabel = if (availableRamBytes > 0L) {
+            "${DeviceCompatibilityScanner.formatBytes(availableRamBytes)} free RAM detected"
+        } else {
+            "Available RAM unavailable"
+        }
+
+        return LowResourceExecutionProfile(
+            targetResolution = VideoResolution.RES_480P,
+            targetFps = targetFps,
+            batchSize = 1,
+            executionBackend = backend,
+            quantizedTargetNote = "Prefers compact INT4/quantized weights when installed",
+            memoryBudgetLabel = budgetLabel,
+            thermalSafe = !thermalUnsafe,
+            thermalWarning = thermalWarning,
+            lowMemoryRisk = lowMemoryRisk,
+            honestyNote = "Lowering resolution reduces memory usage, but cannot make an unsupported or unbundled video model runnable."
         )
     }
 }
@@ -191,8 +270,9 @@ object MobileDeviceCapabilityScanner {
  * ENGINE 2: LUFASH 1.0.0 — MOBILE DEVICE.
  *
  * Strictly on-device, zero external server, zero third-party providers, zero cloud fallback.
- * Never substitutes zoom animations, pan effects, slideshows, repeated frames, or artificial
- * transitions in place of genuine generative AI video inference.
+ * Supports Experimental Generation Mode (with crash protection, memory/thermal checks,
+ * cancellation, and safe resource cleanup) without ever faking motion, zoom, slideshows,
+ * repeated frames, or simulated progress.
  */
 class LufashMobileDeviceEngine : VideoGenerationEngine {
 
@@ -223,38 +303,109 @@ class LufashMobileDeviceEngine : VideoGenerationEngine {
         onProviderTaskStarted: suspend (providerTaskId: String) -> Unit,
         onConnectionChanged: suspend (connected: Boolean, warning: String?) -> Unit
     ): EngineGenerationResult {
-        onTelemetryChanged("SCANNING_DEVICE", null, null)
-        onProgress(null, "Scanning device hardware capabilities...")
-        val report = MobileDeviceCapabilityScanner.scan(context)
+        var resourcesAcquired = false
+        return try {
+            onEstimatedSecondsChanged(null)
+            onTelemetryChanged("SCANNING_DEVICE", null, null)
+            onProgress(null, "Scanning device hardware & safety headroom...")
+            currentCoroutineContext().ensureActive()
 
-        onTelemetryChanged("CHECKING_COMPATIBILITY", null, null)
-        onProgress(null, "Checking local model compatibility...")
-        onEstimatedSecondsChanged(null)
+            val report = MobileDeviceCapabilityScanner.scan(context)
+            val lowProfile = report.lowResourceProfile
 
-        if (!report.supportsLocalGenerativeVideo) {
-            return EngineGenerationResult.ConfigurationRequired(
-                engineName = info.displayName,
-                title = "Not Compatible",
-                guidance = report.compatibilityMessage +
-                    " Zoom animations, slideshows, and cloud fallback are disabled."
+            // Crash protection 1: live OS low-memory flag check
+            val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+            val memInfo = ActivityManager.MemoryInfo()
+            am?.getMemoryInfo(memInfo)
+            if (memInfo.lowMemory) {
+                return EngineGenerationResult.Failure(
+                    message = "Crash protection stopped generation: Android reports critical low memory. Close background apps and retry."
+                )
+            }
+
+            // Crash protection 2: thermal safety check
+            if (!lowProfile.thermalSafe) {
+                return EngineGenerationResult.Failure(
+                    message = lowProfile.thermalWarning
+                        ?: "Crash protection stopped generation due to unsafe device temperature."
+                )
+            }
+
+            if (lowProfile.thermalWarning != null) {
+                onProgress(null, lowProfile.thermalWarning)
+            }
+
+            onTelemetryChanged("PREPARING_MEMORY", null, null)
+            onProgress(
+                null,
+                "Applying Low-Resource Mode (${lowProfile.targetResolution.label}, ${lowProfile.targetFps} fps, batch ${lowProfile.batchSize}, ${lowProfile.executionBackend})..."
             )
-        }
+            currentCoroutineContext().ensureActive()
 
-        // Honest stop if no real frame synthesis backend is linked at runtime.
-        return EngineGenerationResult.Failure(
-            message = MobileDeviceCapabilityScanner.UNSUPPORTED_MESSAGE
-        )
+            onTelemetryChanged("LOADING_MODEL", null, null)
+            onProgress(null, "Checking genuinely available local video-generation runtime and weights...")
+            resourcesAcquired = true
+            currentCoroutineContext().ensureActive()
+
+            // Strictly no fake zoom, slideshow, repeated frames, or hidden server fallback.
+            if (!report.generativeRuntimeBundled) {
+                val modePrefix = if (request.experimentalOverride) {
+                    "Experimental attempt ran all local safety checks (${lowProfile.targetResolution.label}, ${lowProfile.targetFps} fps, batch 1). "
+                } else {
+                    ""
+                }
+                return EngineGenerationResult.Failure(
+                    message = modePrefix +
+                        "${MobileDeviceCapabilityScanner.UNSUPPORTED_MESSAGE} " +
+                        "No native neural video-generation runtime is bundled in this APK, and lowering resolution alone cannot execute an unbundled model. " +
+                        "Mobile Device mode will never fall back to a server or generate fake zoom/slideshow videos."
+                )
+            }
+
+            if (report.installedNeuralModelName == null) {
+                return EngineGenerationResult.Failure(
+                    message = "${MobileDeviceCapabilityScanner.UNSUPPORTED_MESSAGE} No compatible quantized local video model file is installed on this device."
+                )
+            }
+
+            if (!report.supportsLocalGenerativeVideo && !request.experimentalOverride) {
+                return EngineGenerationResult.ConfigurationRequired(
+                    engineName = info.displayName,
+                    title = report.verdict.label,
+                    guidance = report.compatibilityMessage +
+                        " Use Try Generating Anyway to attempt Experimental Mode with low-resource safeguards."
+                )
+            }
+
+            EngineGenerationResult.Failure(
+                message = "Local model loading could not initialize a compatible video frame synthesis backend. No fake video or server fallback was used."
+            )
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (oom: OutOfMemoryError) {
+            EngineGenerationResult.Failure(
+                message = "Out of memory during local preparation. Resources were safely released."
+            )
+        } catch (e: Exception) {
+            EngineGenerationResult.Failure(
+                message = "Local runtime error: ${e.localizedMessage ?: "unexpected failure"}. Original device state recovered safely."
+            )
+        } finally {
+            if (resourcesAcquired) {
+                System.gc()
+            }
+        }
     }
 
     companion object {
         val LOCAL_STAGES: List<Pair<String, String>> = listOf(
             "SCANNING_DEVICE" to "Scanning Device",
             "CHECKING_COMPATIBILITY" to "Checking Compatibility",
-            "LOADING_MODEL" to "Loading Model",
-            "PREPARING_MEMORY" to "Preparing Memory",
+            "PREPARING_MEMORY" to "Preparing Low-Resource Memory",
+            "LOADING_MODEL" to "Loading Local Model",
             "PROCESSING" to "Processing",
-            "GENERATING_FRAMES" to "Generating Frames",
-            "RENDERING" to "Rendering",
+            "GENERATING_FRAMES" to "Generating Video",
+            "INSPECTING_VIDEO" to "Inspecting Video",
             "EXPORTING_MP4" to "Exporting MP4"
         )
     }

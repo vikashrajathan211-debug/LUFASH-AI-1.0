@@ -225,7 +225,8 @@ data class VideoGenerationRequest(
     val framingComposition: String = "",
     val generateAudio: Boolean = true,
     val characterLock: Boolean = mode == GenerationMode.CHARACTER_REFERENCE,
-    val ownerId: String = ""
+    val ownerId: String = "",
+    val experimentalOverride: Boolean = false
 )
 
 sealed interface SessionMode {

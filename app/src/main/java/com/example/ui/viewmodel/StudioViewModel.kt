@@ -729,7 +729,11 @@ class StudioViewModel(
         return null
     }
 
-    fun generateVideo(context: Context, onNavigateToPreview: () -> Unit) {
+    fun generateVideo(
+        context: Context,
+        onNavigateToPreview: () -> Unit,
+        experimentalOverride: Boolean = false
+    ) {
         val validationError = validateWorkspace()
         if (validationError != null) {
             _generationState.value = GenerationUiState.Error(validationError)
@@ -808,7 +812,8 @@ class StudioViewModel(
             framingComposition = if (w.cinemaMode) w.framingComposition else "",
             generateAudio = w.generateAudio && (modelSpec?.supportsNativeAudio != false),
             characterLock = w.mode == GenerationMode.CHARACTER_REFERENCE,
-            ownerId = ownerId
+            ownerId = ownerId,
+            experimentalOverride = experimentalOverride && isMobileEngine
         )
 
         if (!isMobileEngine && !engine.info.isConfigured) {

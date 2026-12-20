@@ -307,7 +307,9 @@ class HybridBrainOrchestrator(
                 "Requested engine \"${request.engineId}\" is not available. Refusing to silently substitute another engine."
             )
 
-        if (!capability.isCompatible) {
+        val allowExperimentalAttempt = request.experimentalOverride &&
+            request.engineId == VideoModelRegistry.ENGINE_MOBILE_ID
+        if (!capability.isCompatible && !allowExperimentalAttempt) {
             return EngineGenerationResult.ConfigurationRequired(
                 engineName = engine.info.displayName,
                 title = "Compatibility Check Failed",

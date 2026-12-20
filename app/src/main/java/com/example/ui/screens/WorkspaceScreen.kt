@@ -149,9 +149,77 @@ fun WorkspaceScreen(
     val connectivity by viewModel.connectivityState.collectAsStateWithLifecycle()
     val mobileCapability by viewModel.mobileCapability.collectAsStateWithLifecycle()
     var replacingRefId by remember { mutableStateOf<String?>(null) }
+    var pendingExperimentalOverride by remember { mutableStateOf(false) }
+    var showExperimentalWarningDialog by remember { mutableStateOf(false) }
 
     val requestNotificationAndGenerate = rememberRenderNotificationGate {
-        viewModel.generateVideo(context, onNavigateToPreview)
+        val useOverride = pendingExperimentalOverride
+        pendingExperimentalOverride = false
+        viewModel.generateVideo(context, onNavigateToPreview, experimentalOverride = useOverride)
+    }
+
+    if (showExperimentalWarningDialog) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { showExperimentalWarningDialog = false },
+            containerColor = GlassPureWhite,
+            shape = RoundedCornerShape(24.dp),
+            title = {
+                Text(
+                    text = "Experimental Generation Mode",
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                    color = TextPrimary
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "This device is marked ${mobileCapability?.verdict?.label ?: "EXPERIMENTAL — NOT OFFICIALLY COMPATIBLE"}.",
+                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = StatusWarning
+                    )
+                    Text(
+                        text = "Attempting local generation may cause slow performance, high memory usage, overheating, or generation failure. Automatic Low-Resource Mode and crash protection will stay active. No server fallback or fake zoom/slideshow video will be used.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = TextSecondary
+                    )
+                    mobileCapability?.lowResourceProfile?.let { profile ->
+                        Text(
+                            text = "Safe config: ${profile.targetResolution.label} · ${profile.targetFps} fps · batch ${profile.batchSize} · ${profile.executionBackend}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextMuted
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                GlassGradientButton(
+                    onClick = {
+                        showExperimentalWarningDialog = false
+                        pendingExperimentalOverride = true
+                        requestNotificationAndGenerate()
+                    },
+                    height = 48.dp,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.testTag("experimental_warning_confirm_button")
+                ) {
+                    Text(
+                        text = "Proceed Anyway",
+                        color = TextOnGradient,
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                    )
+                }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(
+                    onClick = { showExperimentalWarningDialog = false },
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("experimental_warning_cancel_button")
+                ) {
+                    Text("Cancel", color = TextSecondary)
+                }
+            }
+        )
     }
 
     // Zero-permission Android Photo Pickers
@@ -292,6 +360,20 @@ fun WorkspaceScreen(
                                 style = MaterialTheme.typography.labelSmall,
                                 color = TextSecondary
                             )
+                            report?.lowResourceProfile?.let { profile ->
+                                Text(
+                                    text = "Low-Resource Mode: ${profile.targetResolution.label} · ${profile.targetFps} fps · batch ${profile.batchSize} · ${profile.executionBackend}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = AccentViolet
+                                )
+                                profile.thermalWarning?.let { tw ->
+                                    Text(
+                                        text = tw,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = StatusWarning
+                                    )
+                                }
+                            }
                         }
                     }
                 } else {
@@ -571,20 +653,18 @@ fun WorkspaceScreen(
                 onOpenLocalModels = onOpenLocalModels
             )
 
-            // 6. Generate Video 3D Liquid Glass Button — strictly gated on real engine readiness
+            // 6. Generate Video 3D Liquid Glass Button — never hard-blocks Mobile Device experimental attempts
             val isMobileEngine = workspace.isSelectedEngineOnDevice
+            val isMobileExperimental = isMobileEngine && mobileCapability?.supportsLocalGenerativeVideo != true
             val engineBlocker = when {
                 !workspace.hasConfirmedVersion -> "Select an engine using the dropdown at the top."
-                isMobileEngine -> {
-                    if (mobileCapability?.supportsLocalGenerativeVideo == true) null
-                    else com.example.data.local.MobileDeviceCapabilityScanner.UNSUPPORTED_MESSAGE
-                }
+                isMobileEngine -> null // Allow user to attempt Experimental Mode after warning
                 else -> connectivity.readinessBlockerForModel(
                     modelId = workspace.selectedEngineId,
                     modelDisplayName = workspace.selectedEngineDisplayName
                 )
             }
-            val canGenerate = generationState !is GenerationUiState.Generating && engineBlocker == null
+            val buttonEnabled = generationState !is GenerationUiState.Generating && engineBlocker == null
             if (engineBlocker != null && generationState !is GenerationUiState.Generating) {
                 Text(
                     text = engineBlocker,
@@ -592,16 +672,30 @@ fun WorkspaceScreen(
                     color = StatusWarning,
                     modifier = Modifier.padding(horizontal = 4.dp)
                 )
+            } else if (isMobileExperimental && workspace.hasConfirmedVersion && generationState !is GenerationUiState.Generating) {
+                Text(
+                    text = "${mobileCapability?.verdict?.label ?: "EXPERIMENTAL — NOT OFFICIALLY COMPATIBLE"} · Warning will appear before attempting local generation.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = StatusWarning,
+                    modifier = Modifier.padding(horizontal = 4.dp)
+                )
             }
             GlassGradientButton(
-                onClick = requestNotificationAndGenerate,
-                enabled = canGenerate,
+                onClick = {
+                    if (isMobileExperimental) {
+                        showExperimentalWarningDialog = true
+                    } else {
+                        pendingExperimentalOverride = false
+                        requestNotificationAndGenerate()
+                    }
+                },
+                enabled = buttonEnabled,
                 shape = RoundedCornerShape(18.dp),
                 height = 56.dp,
-                showEdgeLight = canGenerate,
+                showEdgeLight = buttonEnabled,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .testTag("generate_video_button")
+                    .testTag(if (isMobileExperimental) "try_generating_anyway_button" else "generate_video_button")
             ) {
                 Icon(
                     imageVector = Icons.Filled.MovieCreation,
@@ -614,7 +708,7 @@ fun WorkspaceScreen(
                     text = when {
                         generationState is GenerationUiState.Generating -> "Generating..."
                         !workspace.hasConfirmedVersion -> "Select Engine First"
-                        isMobileEngine && engineBlocker != null -> "Not Compatible"
+                        isMobileExperimental -> "TRY GENERATING ANYWAY"
                         engineBlocker != null -> "SERVER OFFLINE"
                         else -> "Generate Video"
                     },
