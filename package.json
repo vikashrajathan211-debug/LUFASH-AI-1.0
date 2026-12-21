@@ -2,21 +2,38 @@
   "name": "lufash-ai",
   "version": "1.0.0",
   "private": true,
-  "description": "Lufash AI native Android (Kotlin & Jetpack Compose) application with modular Node.js backend and Firebase integrations",
+  "type": "module",
+  "description": "Lufash AI — Cinematic AI video generation studio with React, Express, and modular Lufash 1.0.0 backend",
   "engines": {
     "node": ">=22.0.0"
   },
   "scripts": {
-    "dev": "node backend/src/server.mjs",
-    "start": "node backend/src/server.mjs",
-    "build": "./gradlew :app:assembleDebug --no-daemon",
-    "build:release": "./gradlew :app:assembleRelease --no-daemon",
+    "dev": "tsx server.ts",
+    "start": "node server.ts",
+    "build": "vite build",
+    "lint": "tsc --noEmit",
+    "preview": "vite preview --host 0.0.0.0 --port 3000",
     "test": "node --test backend/tests/*.test.mjs",
     "test:backend": "node --test backend/tests/*.test.mjs",
-    "test:rules": "node --test firestore.test.js",
-    "test:android": "./gradlew :app:testDebugUnitTest --no-daemon"
+    "test:rules": "node --test firestore.test.js"
   },
   "devDependencies": {
     "@firebase/rules-unit-testing": "^5.0.1"
+  },
+  "dependencies": {
+    "@tailwindcss/vite": "^4.3.5",
+    "@types/express": "^5.0.6",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "express": "^5.3.0",
+    "lucide-react": "^1.94.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "tailwindcss": "^4.3.5",
+    "tsx": "^4.23.16",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.4"
   }
 }
